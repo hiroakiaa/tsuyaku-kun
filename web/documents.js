@@ -2,7 +2,7 @@ import {answerCitations,citationOnPage,citationRanges} from './document-citation
 import {processDocumentFiles,processDocumentChat} from './document-file-batch.js';
 import {nextDocumentTranslation} from './document-translation-queue.js';
 import {preventCompositionSubmit,documentFilename} from './document-interaction.js';
-const DOCUMENT_RELEASE='306';
+const DOCUMENT_RELEASE='307';
 import {numericText} from './document-values.js?v=1';
 import {unreadablePages} from './document-reading-quality.js?v=2';
 import {installDocumentFirstHelp} from './document-first-help.js?v=1';
@@ -13,7 +13,7 @@ import {previewFitScale} from './preview-fit.js?v=20261119-fit-1';
 import {installPreviewOnlyGestures} from './preview-only-gestures.js?v=20261119-preview-only-1';
 installPreviewOnlyGestures();
 import {alignPdfTranslation,pdfComparableText} from './pdf-translation-alignment.js?v=20261120-layout-3';
-import {resumeTranslation,transientTranslationError} from './translation-resume.js?v=20261119-resume-1';
+import {resumeTranslation,transientTranslationError,translationAccessFailure} from './translation-resume.js?v=20261119-resume-1';
 import {readPdfPageText,lookupTableCell,lookupAlignedTableCell,tableOverviewEntity} from './document-table-lookup.js?v=89';
 import {recordDocumentQaMetric} from './document-qa-metrics.js?v=3';
 import {layoutPdfText} from './document-table.js?v=95';
@@ -100,7 +100,7 @@ async function request(url, options) {
   const res = await fetch(config.api + url, {...options, headers:await authHeaders(options?.headers)});
   const data = await res.json().catch(()=>null);
   if (!res.ok || !data) {
-    throw Object.assign(new Error(data?.error || '通信できませんでした。もう一度お試しください。'), {status:res.status});
+    throw Object.assign(new Error(data?.error || '通信できませんでした。もう一度お試しください。'), {status:res.status,resourceFailure:data?.resourceFailure,aiFailure:data?.aiFailure,appBudget:data?.appBudget===true});
   }
   return data;
 }
@@ -820,6 +820,7 @@ async function reader() {
   let foregroundTranslation=0;
   const englishFailures=new Map();
   const prefetchFailures=new Map();
+  let translationAccessError;
   function renderEnglishProgress() {
     const state=JSON.parse(content.dataset.translationState||'{}');
     englishProgress.hidden=translationMode.value!=='en'||(state.state==='failed'&&state.language==='en');
@@ -827,9 +828,11 @@ async function reader() {
     englishProgress.replaceChildren();
     const ready=readyEnglishPages.size;
     englishProgress.append(`English · ${ready} / ${doc.pageCount}`);
-    if ([...englishFailures].some(([page,count])=>count>=2 && !readyEnglishPages.has(page))) {
+    if (translationAccessError || [...englishFailures].some(([page,count])=>count>=2 && !readyEnglishPages.has(page))) {
       const retry=append(englishProgress,'button','Retry incomplete pages');
       retry.onclick=()=>{
+        translationAccessError=undefined;
+        for(const key of pageTranslations.keys())if(key.endsWith(':en')&&englishFailures.has(Number(key.split(':')[0])))pageTranslations.delete(key);
         englishFailures.clear();
         renderEnglishProgress();
         void prefetchTranslations();
@@ -904,7 +907,8 @@ async function reader() {
   }
   function loadPageTranslation(page,language,retry=false,priority='visible') {
     const key=page+':'+language;
-    if (retry) pageTranslations.delete(key);
+    if (retry) {pageTranslations.delete(key);translationAccessError=undefined;}
+    if(!pageTranslations.has(key)&&translationAccessError)return Promise.reject(translationAccessError);
     if (!pageTranslations.has(key)) {
       recordTranslationTrace(page,language,priority,'start');
       let nativeTranslation=false;
@@ -923,11 +927,11 @@ async function reader() {
         }});
         if (layoutText) {
           try { return await translate(layoutText.layout,layoutText.diagram); }
-          catch(error) { if(transientTranslationError(error))throw error;return translate(); }
+          catch(error) { if(transientTranslationError(error)||translationAccessFailure(error))throw error;return translate(); }
         }
         return translate();
       })()
-        .catch(async error=>{if(nativeTranslation&&error.name!=='AbortError'&&(askDialog.open||dialog.open)){const recovered=await loadVisionTranslation(page,language,true);if(recovered)return recovered;}throw error;})
+        .catch(async error=>{if(nativeTranslation&&error.name!=='AbortError'&&!translationAccessFailure(error)&&(askDialog.open||dialog.open)){const recovered=await loadVisionTranslation(page,language,true);if(recovered)return recovered;}throw error;})
         .then(async result=>{
           if(nativeTranslation&&!result.visionLayout){const {unchangedTranslationNeedsVision,incompleteNativeTranslation}=await import('./document-vision-translation.js');const nativeItems=(await readPdfPageText(await(await getOriginalPdf()).getPage(page))).items;if(unchangedTranslationNeedsVision(result,language)||incompleteNativeTranslation(result,nativeItems)){const recovered=await loadVisionTranslation(page,language,true);if(recovered)result=recovered;}}
           if (language==='en') {
@@ -937,13 +941,13 @@ async function reader() {
           }
           return result;
         })
-        .catch(error=>{pageTranslations.delete(key);throw error;})
+        .catch(error=>{if(translationAccessFailure(error))translationAccessError=error;else pageTranslations.delete(key);throw error;})
         .finally(()=>recordTranslationTrace(page,language,priority,'finish')));
     }
     return pageTranslations.get(key);
   }
   async function prefetchTranslations() {
-    if (prefetching || foregroundTranslation || document.hidden || navigator.onLine===false) return;
+    if (translationAccessError || prefetching || foregroundTranslation || document.hidden || navigator.onLine===false) return;
     if(!askDialog.open&&!dialog.open)return;
     const next=nextDocumentTranslation({count:doc.pageCount,current:Number(pagePicker.value)||1,language:selectedLanguage,pending:pageTranslations,failures:prefetchFailures,englishFailures});
     if (!next) return;

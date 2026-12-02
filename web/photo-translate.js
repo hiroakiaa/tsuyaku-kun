@@ -1,6 +1,8 @@
+import {encodeOcrImage} from './ocr-image.js';
+import {resumeTranslation} from './translation-resume.js';
 import {localIcon} from './icons.js?v=photo-viewer-1';
 import {installPhotoZoom} from './photo-zoom.js?v=20261119-minimum-fit';
-import {translatePhotoProgressively} from './photo-progress.js?v=20261119-photo-recovery';
+import {translatePhotoProgressively,photoTranslationReusable} from './photo-progress.js?v=20261119-photo-recovery';
 import {matchingPhotoBlocks,drawPhotoOverlay} from './photo-overlay.js?v=20261020-photo-overlay-4';
 export function photoReadResult(value){
  if(!value||typeof value.text!=='string')throw Error('写真の読み取り結果を確認できませんでした。もう一度お試しください。');
@@ -91,9 +93,9 @@ export function installPhotoTranslate({button,api,modal,el,languages,viewLanguag
   const controllers=new Set();
   async function bounded(operation){const active=new AbortController();controllers.add(active);controller=active;let timer;try{return await Promise.race([operation(active.signal),new Promise((_,reject)=>{timer=setTimeout(()=>{active.abort();reject(Object.assign(Error('翻訳に時間がかかっています。'),{name:'TimeoutError'}));},22000);})]);}finally{clearTimeout(timer);controllers.delete(active);}}
   async function readPhoto(){
-   const base64=preview.toDataURL('image/jpeg',.9).split(',')[1];if(base64.length>2800000)throw Error('画像が大きすぎます。小さい画像を選んでください。');
+   const base64=encodeOcrImage(preview);
    const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(base64)));currentHash=[...bytes].map(b=>b.toString(16).padStart(2,'0')).join('');let data=images.get(currentHash);
-   if(!data){requestId||=crypto.randomUUID();data=photoReadResult(await bounded(signal=>api('/photo/recognize',{image:base64,id:requestId},{signal})));remember(images,currentHash,data);}
+   if(!data){data=photoReadResult(await resumeTranslation(()=>{requestId=crypto.randomUUID();return bounded(signal=>api('/photo/recognize',{image:base64,id:requestId},{signal}));},{valid:()=>!closed,onResume:()=>say('接続を回復して、文字の読み取りを続けています…'),delays:[700,1800]}));remember(images,currentHash,data);}
    if(closed)return;source.value=languages().some(l=>l.code===data.sourceLanguage)?data.sourceLanguage:'auto';text.value=data.text;ocrText=data.text;ocrBlocks=data.blocks||[];details.hidden=!data.text;
    if(!data.text)throw Error('文字が見つかりませんでした。写真を選び直してください。');if(data.truncated){details.open=true;throw Error('文字が多いため一部だけ読み取りました。原文を確認し、訳す部分を選択してください。');}
   }
@@ -120,8 +122,8 @@ export function installPhotoTranslate({button,api,modal,el,languages,viewLanguag
      details.hidden=false;buttons();updateSpeechControls();
     }
     say('翻訳しています…');let data=translations.get(key);if(data)data={...data,reuse:{...data.reuse,reused:Math.max(1,data.reuse?.total||1)}};
-    if(!data&&from===to){data={blocks:inputBlocks.map(b=>({id:b.id,translations:{[from]:b.text},quality:{warnings:[]}}))};remember(translations,key,data);}
-    if(!data){data=await translatePhotoProgressively({blocks:inputBlocks,source:from,target:to,cache:segments,valid:()=>!closed&&version===epoch,onResume:event=>say(event.split?'読み取り範囲を細かく分けて翻訳を続けています…':'接続を回復して、未完了の部分から翻訳を続けています…'),request:body=>bounded(signal=>api('/photo/translate',body,{signal})),onProgress:(partial,done,total)=>{show(partial);say('翻訳しています… '+done+' / '+total);}});remember(translations,key,data);}
+    if(!data&&from===to){data={blocks:inputBlocks.map(b=>({id:b.id,translations:{[from]:b.text},quality:{warnings:[]}}))};if(photoTranslationReusable(data))remember(translations,key,data);}
+    if(!data){data=await translatePhotoProgressively({blocks:inputBlocks,source:from,target:to,cache:segments,valid:()=>!closed&&version===epoch,onResume:event=>say(event.split?'読み取り範囲を細かく分けて翻訳を続けています…':'接続を回復して、未完了の部分から翻訳を続けています…'),request:body=>bounded(signal=>api('/photo/translate',body,{signal})),onProgress:(partial,done,total)=>{show(partial);say('翻訳しています… '+done+' / '+total);}});if(photoTranslationReusable(data))remember(translations,key,data);}
     if(closed||version!==epoch)return;show(data);say(data.blocks.some(b=>b.quality?.warnings?.length)?'数字・日付など、訳の確認が必要な箇所があります。':data.reuse?.reused?'保存済みの翻訳を再利用しました。':'');
    }catch(e){if(!closed&&version===epoch){translationError=e.message||'翻訳できませんでした。';say(translationError+(result.childElementCount?' 完成した部分は残しています。':''));}}
    finally{if(!closed&&version===epoch){busy=false;buttons();}}

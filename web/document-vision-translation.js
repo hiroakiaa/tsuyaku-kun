@@ -1,3 +1,4 @@
+import {encodeOcrImage} from './ocr-image.js';
 import {alignPdfTranslation} from './pdf-translation-alignment.js';
 import {resumeTranslation} from './translation-resume.js';
 import {translatePhotoProgressively} from './photo-progress.js';
@@ -19,7 +20,7 @@ export function createDocumentVisionTranslation({request,getPdf,requiresOcr,docu
    if(!image)return null;
   }
   const size=page.getViewport({scale:1}),viewport=page.getViewport({scale:Math.min(3,1800/Math.max(size.width,size.height))}),canvas=document.createElement('canvas');canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
-  try{await page.render({canvas,viewport}).promise;let image;for(const quality of [.9,.75,.6,.45]){image=canvas.toDataURL('image/jpeg',quality).split(',')[1];if(image.length<=2800000)break;}if(image.length>2800000)throw Error('ページ画像を読み取り用に調整できませんでした。');
+  try{await page.render({canvas,viewport}).promise;const image=encodeOcrImage(canvas);
    const result=await resumeTranslation(()=>photoRequest(number,'ocr',{image,id:crypto.randomUUID(),layoutVersion:1},AbortSignal.timeout(45000)),{valid});
    if(!result.blocks?.length){if(!result.text?.trim())return {...result,blocks:[],blank:true};throw Error('このページの文字位置を読み取れませんでした。');}
    return result;

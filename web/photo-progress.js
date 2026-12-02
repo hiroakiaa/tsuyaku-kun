@@ -1,4 +1,5 @@
 import {resumeTranslation,transientTranslationError} from './translation-resume.js?v=20261119-resume-1';
+export function photoTranslationReusable(data){return Boolean(data?.blocks?.length)&&data.blocks.every(block=>!block.partial&&!block.quality?.warnings?.length&&block.translations&&Object.values(block.translations).every(value=>typeof value==='string'&&value.trim()));}
 // Small, bounded requests make long photo documents progressively visible.
 export function photoTranslationPlan(blocks,limit=260){
  const parts=[];for(const block of blocks){let text=block.text;let part=0;while(text.length){let end=Math.min(limit,text.length);if(end<text.length){const prefix=text.slice(0,end),boundary=Math.max(prefix.lastIndexOf('。'),prefix.lastIndexOf('\n'),prefix.lastIndexOf('. '),prefix.lastIndexOf('！'),prefix.lastIndexOf('？'));if(boundary>=limit/2)end=boundary+1;if(/[\uD800-\uDBFF]/.test(text[end-1]))end--;}
@@ -21,7 +22,7 @@ export async function translatePhotoProgressively({blocks,source,target,request,
     const values=batch.map(p=>byId.get(p.id));if(!Array.isArray(rows)||rows.length!==batch.length||byId.size!==batch.length||values.some(v=>!v||typeof v.translations?.[target]!=='string'||!v.translations[target].trim()))throw Object.assign(Error('訳文の不足した部分を補っています。'),{status:502});
     if(['cache','in-flight'].includes(data.reuse))reused++;return values;
    },{valid,onResume,wait,delays:[700,1800]});
-   cache.set(key,values);while(cache.size>96)cache.delete(cache.keys().next().value);return values;
+   if(photoTranslationReusable({blocks:values}))cache.set(key,values);while(cache.size>96)cache.delete(cache.keys().next().value);return values;
   }catch(error){
    if(!valid()||!transientTranslationError(error)||budget.remaining<1||depth>=2)throw error;
    onResume({error,split:true});
@@ -31,7 +32,7 @@ export async function translatePhotoProgressively({blocks,source,target,request,
     const left=await recoverBatch([{...part,text:part.text.slice(0,middle)}],budget,depth+1),right=await recoverBatch([{...part,text:part.text.slice(middle)}],budget,depth+1);
     values=[{id:part.id,translations:{[target]:left[0].translations[target]+'\n'+right[0].translations[target]},quality:{warnings:[...(left[0].quality?.warnings||[]),...(right[0].quality?.warnings||[])]}}];
    }
-   cache.set(key,values);while(cache.size>96)cache.delete(cache.keys().next().value);return values;
+   if(photoTranslationReusable({blocks:values}))cache.set(key,values);while(cache.size>96)cache.delete(cache.keys().next().value);return values;
   }
  }
  const worker=async()=>{while(valid()&&!failure){const index=next++;if(index>=batches.length)return;const batch=batches[index];try{const values=await recoverBatch(batch,{remaining:8});
