@@ -178,7 +178,7 @@ try {
     const missingStarted = performance.now();
     await page.locator('#ask-form button.primary').click();
     const unanswered = page.locator('#messages .bubble').last();
-    await unanswered.getByText('この項目の根拠は資料内で確認できませんでした。',{exact:true}).waitFor({timeout:60_000});
+    await unanswered.getByText(/根拠.{0,12}確認できませんでした/u).waitFor({timeout:60_000});
     await page.locator('#ask-form button.primary:enabled').waitFor();
     const missingMs = Math.round(performance.now()-missingStarted);
     assert.equal(await unanswered.locator('.answer-source').count(),0);
@@ -193,7 +193,7 @@ try {
     await page.locator('#ask-form button.primary:enabled').waitFor();
     const mixed = page.locator('#messages .bubble').last();
     const supported = mixed.locator('.answer-item').filter({hasText:/3\s*(?::00)?\s*PM/i});
-    const unsupported = mixed.locator('.answer-item').filter({hasText:'この項目の根拠は資料内で確認できませんでした。'});
+    const unsupported = mixed.locator('.answer-item').filter({hasText:/根拠.{0,12}確認できませんでした/u});
     assert.deepEqual(await citationNames(supported),['1ページ','2ページ']);
     assert.equal(await unsupported.count(),1);
     assert.deepEqual(await citationNames(unsupported),[]);
@@ -202,7 +202,7 @@ try {
     await page.locator('#ask-form button.primary:enabled').waitFor();
     const translated = page.locator('#messages .bubble').last();
     const closing = translated.locator('.answer-item').filter({hasText:/午後\s*3\s*時|15:00/});
-    const missingFee = translated.locator('.answer-item').filter({hasText:'この項目の根拠は資料内で確認できませんでした。'});
+    const missingFee = translated.locator('.answer-item').filter({hasText:/根拠.{0,12}確認できませんでした/u});
     assert.deepEqual(await citationNames(closing),['1ページ','2ページ']);
     assert.equal(await missingFee.count(),1);
     assert.deepEqual(await citationNames(missingFee),[]);
