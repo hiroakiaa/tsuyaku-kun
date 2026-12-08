@@ -27,6 +27,10 @@ try {
   const citation = answer.getByRole('link',{name:'2ページ',exact:true});
   await citation.click({timeout:60_000});
   const picker=page.locator('#pdf-page');
+  const translationReady=(number,language)=>page.waitForFunction(({number,language})=>{
+    const state=JSON.parse(document.querySelector('#content').dataset.translationState||'{}');
+    return state.state==='ready'&&state.page===number&&state.language===language;
+  },{number,language},{timeout:65000});
   const waitForOriginalMark = () => page.waitForFunction(() =>
     [...document.querySelectorAll('[data-page="2"] .pdf-citation-visible')].some(mark => {
       const fill = getComputedStyle(mark, '::after');
@@ -67,6 +71,7 @@ try {
   await toggle.locator('[data-language="es"]').click();
   const secondPage = page.locator('.pdf-translation-layout[data-page="2"]');
   await secondPage.waitFor({timeout:65_000});
+  await translationReady(2,'es');
   const secondPageText = await secondPage.innerText();
   const savedRequestCount = secondPageRequests;
   assert.ok(savedRequestCount>0);
@@ -82,6 +87,7 @@ try {
   assert.equal(await picker.inputValue(),'1');
   await picker.selectOption('2');
   await secondPage.waitFor({timeout:65_000});
+  await translationReady(2,'es');
   assert.equal(await secondPage.innerText(),secondPageText);
   assert.equal(secondPageRequests,savedRequestCount,'Retry must not request an already translated page again');
   console.log('Existing PDF: retry recovered page 1 and preserved the cached page 2.');
@@ -91,6 +97,7 @@ try {
   await picker.selectOption('5');
   const translatedDiagram=page.locator('.pdf-translation-layout[data-page="5"] .pdf-layout-line');
   await translatedDiagram.first().waitFor({timeout:65_000});
+  await translationReady(5,'en');
   const diagramText=await page.locator('.pdf-translation-layout[data-page="5"]').innerText();
   console.log('Diagram translation:',diagramText);
   assert.match(diagramText,/teacher|Japanese/i);
