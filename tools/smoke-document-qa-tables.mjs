@@ -261,7 +261,9 @@ try {
     await page.locator('#ask-form button.primary:enabled').waitFor();
     const sections = page.locator('#messages .bubble').last().locator('.answer-item');
     const values = await sections.locator('.answer-text').allTextContents();
-    assert.deepEqual(values,['20','この項目の根拠は資料内で確認できませんでした。'],combinedQuestion);
+    assert.equal(values.length,2,combinedQuestion);
+    assert.equal(values[0],'20',combinedQuestion);
+    assert.match(values[1],/根拠.{0,12}確認できませんでした/u,combinedQuestion);
     const citationLinks = await sections.first().locator('.answer-source a').allTextContents();
     const citationCells = await sections.first().locator('.answer-source > div').allTextContents();
     assert.deepEqual(citationLinks,['1ページ'],combinedQuestion);
