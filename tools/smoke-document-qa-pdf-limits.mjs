@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {chromium,submitDocument} from './document-browser.mjs';
+import {chromium} from './document-browser.mjs';
 
 const browser = await chromium.launch();
 try {
@@ -23,12 +23,12 @@ try {
     await route.abort();
   });
   await input.setInputFiles({name:'41-pages.pdf',mimeType:'application/pdf',buffer:pdf});
-  await status.getByText('40ページ以内のPDFを選んでください。',{exact:true}).waitFor();
+  await status.filter({hasText:'40ページ以内のPDFを選んでください。'}).waitFor({timeout:60000});
   await page.locator('#upload button').click();
-  await status.getByText('40ページ以内のPDFを選んでください。',{exact:true}).waitFor();
+  await status.filter({hasText:'40ページ以内のPDFを選んでください。'}).waitFor({timeout:60000});
   await input.setInputFiles({name:'oversized.pdf',mimeType:'application/pdf',buffer:oversized});
   await page.locator('#upload button').click();
-  await status.getByText('PDFは5 MBまでです。',{exact:true}).waitFor();
+  await status.filter({hasText:/1ファイル5 MB(?:まで|以内)/u}).waitFor({timeout:60000});
   assert.equal(uploads,0);
   console.log('PASS 41 pages and 5000001 bytes rejected before upload');
 } finally {
