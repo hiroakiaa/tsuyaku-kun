@@ -10,12 +10,12 @@ export function selectAnalysisSessions(rows,{sessionId=null,selection='latest_ac
  else{selected=(active.length?active:ordered).slice(0,1);reason=active.length?'latest_activity_session':'preparation_only';}
  return {ordered,selected,latest:selected[0],reason,skippedPreparation:ordered.filter(row=>!hasAnalysisActivity(row)&&!selected.includes(row)).length,invalidRecords:rows.length-ordered.length};
 }
-export function safeAnalysisRuntime(value={}){return {mode:['face','interpreter','lesson'].includes(value.mode)?value.mode:null,microphoneOn:typeof value.mic==='boolean'?value.mic:null,paused:typeof value.paused==='boolean'?value.paused:null,recognitionKind:['browser','server','realtime'].includes(value.recognitionKind)?value.recognitionKind:null,online:typeof value.online==='boolean'?value.online:null};}
+export function safeAnalysisRuntime(value={}){return {mode:['face','interpreter','lesson'].includes(value.mode)?value.mode:null,microphoneOn:typeof value.mic==='boolean'?value.mic:null,paused:typeof value.paused==='boolean'?value.paused:null,inputWaiting:typeof value.inputWaiting==='boolean'?value.inputWaiting:null,recognitionKind:['browser','server','realtime'].includes(value.recognitionKind)?value.recognitionKind:null,online:typeof value.online==='boolean'?value.online:null};}
 export function decorateSessionReport(report,{selection,runtime={},microphoneMeasured=false}){
  const latest=selection.latest,observed=safeAnalysisRuntime(runtime),problems=[];const metrics=latest||{};
  const success=Math.max(0,nonnegative(metrics.captionCount)-nonnegative(metrics.failedCaptions));
  if(latest&&observed.mode&&observed.mode!==latest.mode)problems.push('selected_session_differs_from_current_mode');
- if(latest&&!latest.ended&&observed.mode===latest.mode&&observed.microphoneOn===true&&metrics.microphoneActive===false)problems.push('microphone_state_mismatch');
+ if(latest&&!latest.ended&&observed.mode===latest.mode&&observed.microphoneOn===true&&!observed.paused&&!observed.inputWaiting&&metrics.microphoneActive===false)problems.push('microphone_state_mismatch');
  if(nonnegative(metrics.failedCaptions)>nonnegative(metrics.captionCount))problems.push('failed_caption_count_exceeds_total');
  report.analysisRevision=ANALYSIS_REVISION;
  if(latest&&!hasAnalysisActivity(latest)&&!report.recognitionDiagnostics.requestFailures)report.sessionOutcome.status='preparation_only';
