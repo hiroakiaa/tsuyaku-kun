@@ -119,33 +119,41 @@ try {
         ctx.fillText('The Green group starts at 16:30.',40,130);
         return canvas.toDataURL('image/png');
       });
-      await page.locator('#ask .open-material').click();
+      await page.locator('#ask-dialog .open-material:visible').first().click();
       await page.locator('#add-material input[type=file]').setInputFiles({
         name:'green-schedule.png',mimeType:'image/png',buffer:Buffer.from(extra.split(',')[1],'base64'),
       });
       await page.evaluate(()=>{
         const send=window.fetch;
         window.fetch=function(url,options){
-          if (options?.body instanceof FormData && new URL(url,location.href).pathname.endsWith('/material')) {
-            const file=options.body.get('file');
-            window.qaMaterial={name:file.name,type:file.type,pages:options.body.get('pages')};
+          if (options?.body instanceof FormData && new URL(url,location.href).pathname.endsWith('/append')) {
+            const file=options.body.get('pdf');
+            sessionStorage.setItem('qaMaterial',JSON.stringify({name:file.name,type:file.type,pages:options.body.get('pages')}));
           }
           return send.apply(this,arguments);
         };
       });
       await page.locator('#add-material button').click();
-      await page.getByText('追加しました。質問に使用できます。').waitFor();
-      const attachment=await page.evaluate(()=>window.qaMaterial);
-      assert.equal(attachment.name,'green-schedule.pdf');
+      await page.waitForFunction(()=>document.querySelector('#pdf-page')?.options.length===2,{timeout:60000});
+      const attachment=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('qaMaterial')));
+      assert.equal(attachment.name,'appended-documents.pdf');
       assert.equal(attachment.type,'application/pdf');
       assert.match(attachment.pages,/Green group starts at 16:30/i);
-      await page.keyboard.press('Escape');
+      assert.equal(new URL(page.url()).searchParams.get('id'),new URL(guide).searchParams.get('id'));
+      await page.locator('#question').waitFor({state:'visible'});
       await page.locator('#question').fill('What is the start time for the Green group?');
       await page.locator('#ask-form button.primary').click();
       await page.locator('#ask-form button.primary:enabled').waitFor();
       assert.match(await bubble.locator('.answer-text').textContent(),/16:30|4:30\s*p\.?m\.?/i);
-      assert.match(await bubble.locator('.answer-source').textContent(),/green-schedule\.pdf\s*·\s*1/);
+      assert.match(await bubble.locator('.answer-source').textContent(),/green-schedule\.png|2ページ/);
       assert.match(await bubble.locator('[data-source-quotes]').evaluateAll(nodes=>nodes.flatMap(node=>JSON.parse(node.dataset.sourceQuotes||'[]')).join(' ')),/Green group[\s\S]*16:30/i);
+      await bubble.locator('.answer-source a').first().click();
+      await page.waitForFunction(()=>document.querySelector('#pdf-page').value==='2');
+      const mark=page.locator('[data-page="2"] .pdf-citation-visible').first();
+      await mark.waitFor({timeout:20000});
+      const markedText=await page.locator('[data-page="2"] .pdf-citation-visible').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label')).join(' '));
+      assert.match(markedText,/Green|16:30/i);
+      assert.equal(await mark.evaluate(node=>getComputedStyle(node,'::after').backgroundColor),'rgba(255, 220, 40, 0.28)');
       assert.deepEqual(externalWrites,[]);
     }
     measurement = {fixture:format+'-browser-ocr',language,registrationMs,answerMs,browserVersion:browser.version()};
