@@ -1,3 +1,4 @@
+import {decorateAnalysisInsights} from './analysis-insights.js';
 import {selectAnalysisSessions,decorateSessionReport} from './analysis-session.js';
 import {explainConnection} from './network.js';
 import {LIVE_TRANSLATION_USD_PER_MINUTE} from './cost-policy.js';
@@ -113,7 +114,8 @@ export function improvementReport(sessions,{exchange=150,transcripts=[],diagnost
  report.connectionAnalysis=connection?{...explainConnection(window,{authentication:connection.facts?.includes('匿名認証の準備は完了しています。')?'ready':'unavailable',online:runtime.online!==false,now:latest?.updatedAt??Date.now(),sessions:latest?[latest]:[]}),scope:'selected_session',selectedSessionId:latest?.id??null}:null;
  }else{report.connectionDiagnostics=all;report.captionDelivery=delivery;report.connectionAnalysis=connection;}
  if(report.connectionAnalysis?.candidates){const seen=new Set();report.connectionAnalysis.candidates=report.connectionAnalysis.candidates.filter(c=>{const key=JSON.stringify([c.cause,c.confidence,c.evidence]);if(seen.has(key))return false;seen.add(key);return true;});}
- return decorateSessionReport(report,{selection:choice,runtime,microphoneMeasured:latest?.measurementVersion>=2});
+ decorateSessionReport(report,{selection:choice,runtime,microphoneMeasured:latest?.measurementVersion>=2});
+ return decorateAnalysisInsights(report,{latest,history:ordered,records:window});
 }
 
 
