@@ -48,3 +48,11 @@
 
 ## 検証
 追加30ケース合格。全58テスト群合格。tools/check-analysis-insights.mjsで390/1280pxの管理画面・20秒周期の合成失敗・CSVファイル内容・追加分析・対象選択・マイクON計測を確認。APIとマイクは合成、物理マイク・実機Safariではない。
+
+## 公開検証結果
+- 実装b0c09d7、管理者画面321 / ui69 / 資料QA307維持。insightRevision=20261208-diagnostics-2。
+- 公開HTMLと286資産、APIビルド一致。追加30ケース合格、全58テスト群合格。
+- 公開資産＋固定APIの390/1280pxで、20秒周期の3件の合成失敗を候補として表示、追加分析の処理別件数表示、通信集計CSVの実ダウンロード、CSVに本文・URL・tokenがないことを確認。
+- 既存の対象切替・全履歴・マイクONも回帰確認。新しいチャットにclientRevision=qa-reader-69とrecognitionMethods=[browser]が入り、ON継続時間1.014/1.046秒を記録。合成マイク・履歴の試験で、物理マイクや実機Safariではない。
+- 画像checks/analysis-insights/public-periodic-390.png、public-periodic-1280.png、public-390.png、public-1280.png。元の利用者の会話・実資料のアップロードなし、追加AI費用なし。
+- Actions47975352547の総合検証が全件成功したとは報告していない。上記は本作業の自動テストと公開操作の結果。
