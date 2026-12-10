@@ -1,3 +1,4 @@
+import {nonSpeechReason} from './speech-filter.js?v=20261112-display-benchmark-1';
 import {FreshAudioWindow} from './realtime-recovery.js?v=20261103-audio-offset-1';
 import {firstVoicedAt,lastVoicedAt} from './diagnostics.js?v=20261103-audio-offset-1';
 import {realtimePair} from './realtime-protocol.js?v=20261030-realtime-1';
@@ -23,7 +24,7 @@ export function createRealtimeRecognition({endpoint,candidates,getStream,getToke
    const timing=this.takeTiming();if(this.recovering){if(this.held.length>=4){this.fail('overloaded');return;}this.held.push({data,timing});}else this.emit(data,timing);
   }
   takeTiming(){const timing={speechStartedAt:this.firstSpeechAt,speechEndedAt:this.lastSpeechAt,recognitionReadyAt:Date.now()};this.firstSpeechAt=this.lastSpeechAt=null;this.speechPending=false;this.progress(this.recovering?'recognizing':'waiting');return timing;}
-  emit(data,timing){if(!this.active)return;const result=[{transcript:data.text}];result.isFinal=true;onDiagnostic({code:'realtime_result'});this.onresult?.({resultIndex:data.id,results:{length:data.id+1,[data.id]:result},language:data.language,...timing});}
+  emit(data,timing){if(!this.active)return;const rejected=nonSpeechReason(data,data.language);if(rejected){onDiagnostic({code:'filtered',filterReason:rejected});return;}const result=[{transcript:data.text}];result.isFinal=true;onDiagnostic({code:'realtime_result'});this.onresult?.({resultIndex:data.id,results:{length:data.id+1,[data.id]:result},language:data.language,...timing});}
   async recover(data,timing){
    const clip=recoverAudio&&!this.recovering&&this.recoveryCount<3?this.audio.take(data.audioStart,data.audioEnd,Date.now(),timing.speechStartedAt):null;
    if(!clip){this.onlanguageuncertain?.({reason:'uncertain'});return;}
