@@ -16,6 +16,7 @@ import {mergeLanguages} from '../web/language-registry.js';
 import {documentUiLabels} from '../web/document-ui-locale.js';
 
 const DOCUMENT_MODEL = 'gpt-4.1-mini';
+const DOCUMENT_ANSWER_MODEL = 'gpt-6-luna';
 function translationContextKey(parts,pages){const terms=definedDocumentTerms(pages,documentNames(pages.join('\n')));return JSON.stringify(terms.length?[...parts,terms]:parts);}
 const pendingPageTranslations=new Map();
 const answerLanguages = new Map(mergeLanguages([{code:'ja-easy',labelEn:'Plain Japanese'}]).map(language=>[language.code,language.labelEn]));
@@ -256,6 +257,7 @@ function queueSummary(env,target) {
 }
 
 async function generate(env,pages,question,materials=[],emit,selectedPassages,measure,operation=question ? "answer" : "create",language,bilingual,summaryLevel) {
+  const model = operation==='answer' ? DOCUMENT_ANSWER_MODEL : DOCUMENT_MODEL;
   const passages = (selectedPassages ?? pages.map((text,i)=>({page:i+1,text}))).map(passage=>{
     const label = /([\p{L}\p{N}・]{2,16})(?:の|って|では|は)/u.exec(question ?? '')?.[1];
     const context=findVerticalLabel(passage.text,label);
@@ -268,7 +270,7 @@ async function generate(env,pages,question,materials=[],emit,selectedPassages,me
     headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},
     signal:AbortSignal.timeout(summaryLevel || operation==='summary' ? 60000 : 25000),
     body:JSON.stringify({
-    model:DOCUMENT_MODEL,
+    model,
     ...(emit ? {stream:true,stream_options:{include_usage:true}} : {}),
     response_format:{type:'json_object'},
     messages:[
@@ -287,7 +289,8 @@ async function generate(env,pages,question,materials=[],emit,selectedPassages,me
       ...(language ? [{role:'system',content:`Write every answer and label in ${language}, regardless of the question or source language. Keep all source quotations in the original language and preserve their page numbers.${bilingual?' Include an englishAnswer field in each item with an English translation of its answer.':''}`}] : []),
       {role:'user',content:JSON.stringify({資料:passages.map(({page,text,verticalLabel})=>({page,縦書き見出し候補:verticalLabel,資料名:materials.find(file=>page>=file.start && page<file.start+file.count)?.name,text:text.normalize('NFKC')})),質問:question})},
     ],
-    temperature:0,max_completion_tokens:summaryLevel ? 1800 : operation==='summary'?3600:2200,store:false,
+    ...(model==='gpt-6-luna' ? {reasoning_effort:'low'} : {temperature:0}),
+    max_completion_tokens:summaryLevel ? 1800 : operation==='summary'?3600:2200,store:false,
     }),
   }).catch(()=>null);
   if (!response?.ok) throw Error('資料QAのOpenAI接続に失敗しました'+(response ? '（HTTP '+response.status+'）' : '')+'。');
@@ -1370,7 +1373,7 @@ export async function documents(request,env,auth,photoCatalog=documentPhotoCatal
       return reply({items,answer:items[0].answer,pages:[...new Set(items.flatMap(item=>item.evidence.map(source=>source.page)))]});
     }
   }
-  const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([numericEvidenceVersion(record.pages),language??'',record.pages,record.materials ?? [],generationQuestion.trim(),...(Object.keys(savedGlossary).length?[savedGlossary]:[]),...(definedDocumentTerms(record.pages).length?[definedDocumentTerms(record.pages)]:[]),...(record.revision?[record.revision]:[])])));
+  const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([DOCUMENT_ANSWER_MODEL,numericEvidenceVersion(record.pages),language??'',record.pages,record.materials ?? [],generationQuestion.trim(),...(Object.keys(savedGlossary).length?[savedGlossary]:[]),...(definedDocumentTerms(record.pages).length?[definedDocumentTerms(record.pages)]:[]),...(record.revision?[record.revision]:[])])));
   const cacheKey = Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
   const cacheUrl = 'https://room/document/answer/'+cacheKey;
   const saved = await (await target.fetch(cacheUrl)).json();
@@ -1862,9 +1865,9 @@ export async function evaluateDocumentQuestion(env,pages,question,mode,materials
   const retrievalStarted = performance.now();
   const passages = mode==='full' ? null : await retrievalPassages(env,pages,question,searchIndex(pages),target);
   const generationStarted = performance.now();
-  const result = await generate(env,pages,question,materials,undefined,passages,value=>{usage=value;});
+  const result = await generate(env,pages,question,materials,undefined,passages,value=>{usage=value;},'answer');
   const timing = {retrievalMs:mode==='full' ? null : Math.round(generationStarted-retrievalStarted),generationMs:Math.round(performance.now()-generationStarted)};
-  if (target) await recordUsage(env,usage,"benchmark").catch(()=>{});
+  if (target) await recordUsage(env,usage,'benchmark',usage?.model??DOCUMENT_ANSWER_MODEL).catch(()=>{});
   const validation=(result.items??[]).map(item=>{const sources=(Array.isArray(item.sources)?item.sources:[]).filter(source=>supported(source,pages));return {sourceCount:item.sources?.length??0,verifiedSourceCount:sources.length,answerAmounts:quantities(item.answer??''),citedAmounts:sources.flatMap(({quote})=>quantities(quote)),verifiedTotals:[...supportedFeeTotals(item.answer??'',sources)],formulaPresent:/[=＝]/u.test(item.answer??'')};});
   return {validation,items:(result.items ?? []).map(item=>checkedAnswer(item,pages,question)).filter(Boolean),usage,timing,candidatePages:passages ? [...new Set(passages.map(({page})=>page))] : pages.map((_,index)=>index+1)};
 }

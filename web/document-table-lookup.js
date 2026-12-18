@@ -30,6 +30,16 @@ export function tableOverviewEntity(question){
 export async function lookupTableCell(pdf, question,{overview=false}={}) {
   const entity=overview?tableOverviewEntity(question):null;
   const query=compact(question);
+  // Resolve several named rows of the same column without sending a flattened table to the model.
+  const grouped = !overview && /^([\p{L}\p{N}・ー]{2,24}(?:(?:と|、)[\p{L}\p{N}・ー]{2,24}){1,3})の([\p{L}]{2,24}?)(?:を)?それぞれ(?:教えて(?:ください)?|知りたい(?:です)?)[?。]?$/u.exec(query);
+  if (grouped) {
+    const [,names,field]=grouped;
+    const labels=names.split(/と|、/u);
+    const items=await Promise.all(labels.map(label=>lookupTableCell(pdf,label+'の'+field+'は')));
+    if (items.some(item=>!item?.evidence?.length)) return null;
+    return {label:field,answer:items.map((item,index)=>labels[index]+'：'+item.answer).join('\n'),
+      evidence:items.flatMap(item=>item.evidence)};
+  }
   const activity=/^([^の？?、]{2,25}?)(?:では|で)(?:どんな|どのような|具体的に)?取(?:り)?組み?(?:を(?:します|してい(?:ます|る)|行い(?:ます|なう))か?|は)?[？?。]?$/u.exec(query);
   const match = overview ? (entity?['',entity,'']:null)
     : activity ? ['',activity[1],'取組']

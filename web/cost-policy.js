@@ -17,4 +17,11 @@ export const LIVE_TRANSLATION_USD_PER_MINUTE = 0.034;
 // Existing document-QA provider is used only to recover failed photo translation.
 export const PHOTO_RECOVERY_POLICY={checkedAt:'2026-11-19',model:'gpt-4.1-mini',inputPerMillion:.40,outputPerMillion:1.60,maxOutputTokens:1536,timeoutMs:12000,source:'https://developers.openai.com/api/docs/models/gpt-4.1-mini'};
 export const DOCUMENT_QA_PRICE={checkedAt:'2026-11-22',model:'gpt-4.1-mini',inputPerMillion:.40,cachedPerMillion:.10,outputPerMillion:1.60,source:'https://developers.openai.com/api/docs/models/gpt-4.1-mini'};
-export function documentUsageEstimate(usage){if(!usage||(usage.model!==undefined&&!/^gpt-4\.1-mini(?:-2025-04-14)?$/u.test(usage.model))||!['input','output','cached'].every(k=>Number.isFinite(usage[k])&&usage[k]>=0)||usage.cached>usage.input)return null;return ((usage.input-usage.cached)*DOCUMENT_QA_PRICE.inputPerMillion+usage.cached*DOCUMENT_QA_PRICE.cachedPerMillion+usage.output*DOCUMENT_QA_PRICE.outputPerMillion)/1e6;}
+export const DOCUMENT_ANSWER_PRICE={checkedAt:'2026-12-18',model:'gpt-6-luna',inputPerMillion:.10,cachedPerMillion:.01,outputPerMillion:.50,source:'https://developers.openai.com/api/docs/models/gpt-6-luna'};
+export function documentUsageEstimate(usage){
+ if(!usage||!['input','output','cached'].every(key=>Number.isFinite(usage[key])&&usage[key]>=0)||usage.cached>usage.input)return null;
+ const model=usage.model;
+ const price=/^gpt-6-luna(?:-\d{4}-\d{2}-\d{2})?$/u.test(model) ? DOCUMENT_ANSWER_PRICE : model===undefined||/^gpt-4\.1-mini(?:-2025-04-14)?$/u.test(model) ? DOCUMENT_QA_PRICE : null;
+ if(!price)return null;
+ return ((usage.input-usage.cached)*price.inputPerMillion+usage.cached*price.cachedPerMillion+usage.output*price.outputPerMillion)/1e6;
+}
