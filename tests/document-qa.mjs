@@ -646,3 +646,26 @@ console.log('PASS PDF translation cache keys only change for edited pages or lan
   assert.equal(forwarded.length,1);
   console.log('PASS verified PDF table cell translation sends only the selected source fragments');
 }
+
+{
+  const {lookupSchoolPolicy}=await import('../server/document-school-policy.js');
+  const pages=[
+    '② | 自転車通学\n・ | 雨天時には雨カッパ（男女ともズボン式のもの）を必ず着用する。\n③ | 登下校の時刻',
+    '※ | ５月〜１０月を目安に、熱中症対策として体操服登校を許可しています。',
+    '⑫ | 雨具について\n・雨や雪がひどい時は、長靴などを履いてもかまいません。また、自転車通学者は白系統\nの上下に分かれたカッパを着用します。',
+  ];
+  const rain=lookupSchoolPolicy(pages,'自転車通学で雨の日は何を着ますか？');
+  assert.deepEqual(rain.evidence.map(source=>source.page),[1,3]);
+  assert.match(rain.answer,/ズボン式.*白系統/s);
+  assert.match(lookupSchoolPolicy(pages,'体操服で登校できる時期はいつですか？').answer,/５月〜１０月/);
+  assert.equal(lookupSchoolPolicy(pages,'雨の日に車で送ってもいいですか？'),null);
+  assert.equal(lookupSchoolPolicy(pages,'体操服登校の期間と集合時刻をそれぞれ教えてください'),null);
+  const id='10000000-0000-4000-8000-000000000006';
+  const env={ROOMS:{idFromName:name=>name,get:()=>({fetch:async url=>url.endsWith('/data')
+    ? Response.json({owner:'owner',sourceType:'pdf',pages:['入学者向けの資料です。']})
+    : Response.json([{label:'入学式の日付',answer:'資料に記載がありません',evidence:[{page:1,quote:'入学者向けの資料です。'}]}])})}};
+  const answer=await documents(new Request('https://test/documents/'+id+'/ask',{method:'POST',
+    body:JSON.stringify({question:'入学式の日付は？'})}),env,{uid:'owner'});
+  assert.deepEqual((await answer.json()).items,[{label:'入学式の日付',answer:null,evidence:[]}]);
+  console.log('PASS school policies retain source text and absence cannot cite an unrelated page');
+}

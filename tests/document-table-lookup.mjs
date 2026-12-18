@@ -61,6 +61,11 @@ for(const question of ['数学の重点目標として','数学の重点目標�
   assert.equal((await lookupTableCell(subjectPdf,question)).label,'数学の重点目標',question);
 }
 assert.equal(await lookupTableCell(subjectPdf,'数学の重点目標として適切な例を考えてください'),null);
+subjectItems.push(cell('取',640,45),cell('組',660,45));
+assert.equal((await lookupTableCell(subjectPdf,'数学ではどんな取り組みをしますか？')).answer,'隣の欄');
+const abbreviated={...subjectPage,getTextContent:async()=>({items:subjectItems.map(item=>
+  item.str==='数'?{...item,str:'技・'}:item.str==='学'?{...item,str:'家'}:item)})};
+assert.equal((await lookupTableCell({numPages:1,getPage:async()=>abbreviated},'技術・家庭科の重点目標を教えてください')).label,'技術・家庭の重点目標');
 // A heading cannot be constructed across a vertical cell border.
 subjectItems[2]=cell('目',602,45);
 subjectItems[3]=cell('標',620,45);

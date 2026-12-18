@@ -1,3 +1,4 @@
+import {lookupSchoolPolicy} from './document-school-policy.js';
 import {DOCUMENT_ANALYSIS_VERSION, prepareDocumentTopics, topicPassages} from './document-analysis.js';
 import {appendDocumentStorage} from './document-append.js';
 import {fastDocumentLines} from './document-fast-translation.js';
@@ -679,6 +680,10 @@ function supportsQuantities(answer,evidence,question) {
   });
 }
 
+function isBareAbsence(answer) {
+  return typeof answer==='string' &&
+    /^(?:(?:この|本)?資料(?:内|中)?(?:には|に|では)?)?(?:記載|記述|明記)(?:が|されて)(?:ありません|いません|ない)(?:[。.!]?)$/u.test(normalized(answer));
+}
 function checkedAnswer(item,pages,question='',language=null) {
   const requestedYear = /^(?:令和|R)(\d{1,2})年度?の/iu.exec(normalized(question))?.[1];
   const schoolQuestion = normalized(question).replace(/^(?:令和|平成|昭和|R|H|S)?[0-9]{1,4}年度?の/iu,'');
@@ -687,6 +692,7 @@ function checkedAnswer(item,pages,question='',language=null) {
   const admission = /入試|入学|出願|受験/.test(question);
 
   if (typeof item?.label!=='string' || !item.label.trim()) return null;
+  if (isBareAbsence(item.answer)) return {label:item.label.slice(0,100),answer:null,evidence:[]};
       const terms = normalized(question).toLowerCase();
       const evidence = (Array.isArray(item.sources) ? item.sources : [])
         .map(source=>{
@@ -1198,6 +1204,15 @@ export async function documents(request,env,auth,photoCatalog=documentPhotoCatal
     if (benchmarkMode!=='full' && benchmarkMode!=='search') return fail('比較方式を確認してください。');
     return reply(await evaluateDocumentQuestion(env,record.pages,question,benchmarkMode,record.materials,target));
   }
+  const policy=!language && record.sourceType==='pdf' ? lookupSchoolPolicy(record.pages,currentQuestion) : null;
+  if (policy) {
+    if (request.headers.get('Accept')==='application/x-ndjson') {
+      return new Response(JSON.stringify({item:policy})+'\n'+JSON.stringify({done:true})+'\n',{
+        headers:{'Content-Type':'application/x-ndjson','Cache-Control':'no-store'},
+      });
+    }
+    return reply({items:[policy],answer:policy.answer,pages:policy.evidence.map(source=>source.page)});
+  }
   const monthlyFee=/^([^?。？]{2,24})は月(?:額)?(?:いくら|何円)(?:ですか)?[?。]?$/u.exec(normalized(currentQuestion));
   if (!language && monthlyFee) {
     const scopes=record.pages.flatMap((text,index)=>{
@@ -1358,7 +1373,8 @@ export async function documents(request,env,auth,photoCatalog=documentPhotoCatal
   const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([numericEvidenceVersion(record.pages),language??'',record.pages,record.materials ?? [],generationQuestion.trim(),...(Object.keys(savedGlossary).length?[savedGlossary]:[]),...(definedDocumentTerms(record.pages).length?[definedDocumentTerms(record.pages)]:[]),...(record.revision?[record.revision]:[])])));
   const cacheKey = Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
   const cacheUrl = 'https://room/document/answer/'+cacheKey;
-  const cached = await (await target.fetch(cacheUrl)).json();
+  const saved = await (await target.fetch(cacheUrl)).json();
+  const cached = Array.isArray(saved) ? saved.map(item=>isBareAbsence(item?.answer)?{...item,answer:null,evidence:[]}:item) : null;
   const saveAnswer = items => target.fetch(cacheUrl,{method:'POST',body:JSON.stringify(items)}).catch(()=>{});
   const index = record.index ?? searchIndex(record.pages);
   let semanticIndex;

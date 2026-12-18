@@ -29,10 +29,19 @@ export function tableOverviewEntity(question){
 }
 export async function lookupTableCell(pdf, question,{overview=false}={}) {
   const entity=overview?tableOverviewEntity(question):null;
-  const match = overview ? (entity?['',entity,'']:null) : /^([^の？?、]{2,40}?)の([^？?、]{2,40}?)(?:の基準(?:は)?|(?:が|を)知りたい(?:です)?|を教えて(?:ください)?|はいくら(?:ですか)?|は何(?:ですか|でしょうか)?|はいつ|はどこ|について(?:教えて(?:ください)?)?|として(?:何が挙げられていますか)?|は)?[？?。]?$/u.exec(compact(question));
+  const query=compact(question);
+  const activity=/^([^の？?、]{2,25}?)(?:では|で)(?:どんな|どのような|具体的に)?取(?:り)?組み?(?:を(?:します|してい(?:ます|る)|行い(?:ます|なう))か?|は)?[？?。]?$/u.exec(query);
+  const match = overview ? (entity?['',entity,'']:null)
+    : activity ? ['',activity[1],'取組']
+    : /^([^の？?、]{2,40}?)の([^？?、]{2,40}?)(?:の基準(?:は)?|(?:が|を)知りたい(?:です)?|を教えて(?:ください)?|はいくら(?:ですか)?|は何(?:ですか|でしょうか)?|はいつ|はどこ|について(?:教えて(?:ください)?)?|として(?:何が挙げられていますか)?|は)?[？?。]?$/u.exec(query);
   if (!match) return null;
-  const [,rowName,columnName]=match;
-  const normalizeLabel = text=>compact(text).replace(/(?:高等学校|高校)$/u,'');
+  const [,rowName,fieldName]=match;
+  const normalizeLabel = text=>{
+    const label=compact(text).replace(/(?:高等学校|高校)$/u,'');
+    return /^(?:技[・･]?家|技術[・･]?家庭(?:科)?)$/u.test(label)?'技術・家庭':label;
+  };
+  const normalizeColumn = text=>compact(text).replace(/^取(?:り)?組み?(?=$|\()/u,'取組');
+  const columnName=normalizeColumn(fieldName);
   const matches=[];
   let continuation=[];
 
@@ -48,7 +57,7 @@ export async function lookupTableCell(pdf, question,{overview=false}={}) {
       return {x,y:y-Math.abs(item.height)*viewport.scale*0.25,height:Math.abs(item.height)*viewport.scale,text:item.str};
     });
     const headers=cells.flatMap(cell=>{
-      const text=compact(cell.text);
+      const text=normalizeColumn(cell.text);
       if(overview)return text.length>=2&&text.length<=80&&!/^[\p{N}\p{P}]+$/u.test(text)?[cell]:[];
       const matchesHeading=value=>value===columnName || value.startsWith(columnName+'(');
       if(matchesHeading(text))return [cell];
@@ -142,7 +151,8 @@ export async function lookupTableCell(pdf, question,{overview=false}={}) {
         tableEnd=end;
         const row=cells.filter(cell=>cell.y>start && cell.y<end);
         const school=row.filter(cell=>cell.x>=schoolLeft && cell.x<schoolRight).sort((a,b)=>a.y-b.y);
-        const label=compact(school.map(cell=>cell.text).join('')).replace(/(?:高等学校|高校)$/u,'');
+        const originalLabel=compact(school.map(cell=>cell.text).join('')).replace(/(?:高等学校|高校)$/u,'');
+        const label=normalizeLabel(originalLabel);
         if(label!==normalizeLabel(rowName) && (continued || !label.includes(normalizeLabel(rowName)))) continue;
         const values=row.filter(cell=>cell.x>left && cell.x<right).sort((a,b)=>Math.abs(a.y-b.y)<2 ? a.x-b.x : a.y-b.y);
         const quote=values.map(cell=>cell.text.trim()).filter(Boolean).join('\n');
