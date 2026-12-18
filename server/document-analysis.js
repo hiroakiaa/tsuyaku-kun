@@ -1,6 +1,6 @@
 import {evidenceMatchText} from '../web/document-query-text.js';
 
-export const DOCUMENT_ANALYSIS_VERSION = 1;
+export const DOCUMENT_ANALYSIS_VERSION = 2;
 
 const topicText = value => evidenceMatchText(value).toLowerCase().replace(/[?。!]+$/u,'');
 
@@ -8,7 +8,7 @@ export function prepareDocumentTopics(topics, pages) {
   if (!Array.isArray(topics)) return [];
   const normalizedPages = pages.map(evidenceMatchText);
   const verified = [];
-  for (const entry of topics.slice(0,28)) {
+  for (const entry of topics.slice(0,18)) {
     const {page,quote} = entry?.source ?? {};
     if (typeof entry?.term !== 'string' || entry.term.length>80 ||
         typeof quote !== 'string' || quote.length>220 || !Number.isInteger(page)) continue;

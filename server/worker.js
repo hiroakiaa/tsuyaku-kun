@@ -450,8 +450,13 @@ export class TranslationRoom {
   async webSocketClose(ws){for(const [id,job]of this.queuedCaptions)if(job.ws===ws){this.queuedCaptions.delete(id);await this.rejectCaption(ws,id,job.cap,'発言側の接続が切れたため、この文の翻訳は開始していません。');}const a=ws.deserializeAttachment();if(a?.left)return;ws.serializeAttachment({...a,left:true});try{ws.close(1000,'left');}catch{}const room=await this.info();if(a?.uid&&!a.pending&&(room?.mode!=='lesson'||a.role==='teacher'))this.broadcast({type:'notice',text:a.name+'さんが退室しました。'});this.roster(room);await this.scheduleAlarm(room);}
   async webSocketError(ws){await this.webSocketClose(ws);}
   async alarm(){
-    // Legacy document alarms can still fire after the retention policy changes.
-    if(await this.ctx.storage.get('document'))return;
+    if(await this.ctx.storage.get('document')){
+      if(await this.ctx.storage.get('document-analysis-queued')){
+        await this.ctx.storage.delete('document-analysis-queued');
+        await documentStorage(new Request('https://room/document/summary',{method:'POST'}),this.ctx.storage,this.env);
+      }
+      return;
+    }
     if(await this.ctx.storage.get('codesDirectory')){await new LessonCodes(this.ctx.storage).cleanup();return;}
     const room=await this.info();
     if(!room||room.expires<=Date.now()){for(const ws of this.ctx.getWebSockets()){try{ws.close(1000,'expired');}catch{}}await this.ctx.storage.deleteAll();this.lessonTranslations.clear();return;}
