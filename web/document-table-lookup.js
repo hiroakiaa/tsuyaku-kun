@@ -42,15 +42,25 @@ export async function lookupTableCell(pdf, question,{overview=false}={}) {
     const viewport=page.getViewport({scale:1200/page.getViewport({scale:1}).width});
     const cells=items.filter(item=>item.str?.trim()).map(item=>{
       const [x,y]=viewport.convertToViewportPoint(item.transform[4],item.transform[5]);
-      return {x,y:y-Math.abs(item.height)*viewport.scale*0.25,text:item.str};
+      return {x,y:y-Math.abs(item.height)*viewport.scale*0.25,height:Math.abs(item.height)*viewport.scale,text:item.str};
     });
-    const headers=cells.filter(cell=>{
+    const headers=cells.flatMap(cell=>{
       const text=compact(cell.text);
-      if(overview)return text.length>=2&&text.length<=80&&!/^[\p{N}\p{P}]+$/u.test(text);
-      if(text===columnName || text.startsWith(columnName+'(')) return true;
-      if(!columnName.startsWith(text) || text.length<2) return false;
-      return cells.some(next=>Math.abs(next.y-cell.y)<3 && next.x>cell.x &&
-        next.x-cell.x<50 && (text+compact(next.text)).startsWith(columnName));
+      if(overview)return text.length>=2&&text.length<=80&&!/^[\p{N}\p{P}]+$/u.test(text)?[cell]:[];
+      const matchesHeading=value=>value===columnName || value.startsWith(columnName+'(');
+      if(matchesHeading(text))return [cell];
+      if(!columnName.startsWith(text))return [];
+      // PDF text layers can expose spaced headings one character at a time.
+      const following=cells.filter(next=>Math.abs(next.y-cell.y)<3 && next.x>cell.x).sort((a,b)=>a.x-b.x);
+      let heading=text, previous=cell;
+      for(const next of following){
+        if(next.x-previous.x>3*Math.max(cell.height,previous.height,next.height))break;
+        heading+=compact(next.text);
+        if(matchesHeading(heading))return [{...cell,lastX:next.x}];
+        if(!columnName.startsWith(heading))break;
+        previous=next;
+      }
+      return [];
     });
     if (!headers.length) continue;
     const canvas=document.createElement('canvas');
@@ -91,7 +101,7 @@ export async function lookupTableCell(pdf, question,{overview=false}={}) {
       const left=columns.findLast(x=>x<=header.x+1);
       const right=columns.find(x=>x>header.x+3);
       const schoolLeft=columns[0], schoolRight=columns[1];
-      if(left==null || right==null || schoolRight==null || left<schoolRight) continue;
+      if(left==null || right==null || schoolRight==null || left<schoolRight || (header.lastX??header.x)>=right) continue;
       const schoolRules = rules.filter(y=>{
         let count=0;
         for(let x=schoolLeft+2;x<schoolRight-2;x++) {

@@ -41,6 +41,30 @@ assert.equal(await lookupTableCell(pdf,'西館って何ができる？',{overvie
 assert.equal(tableOverviewEntity('北館って何時まで？'),null,'Specific questions cannot fall back to unrelated row descriptions');
 assert.equal(tableOverviewEntity('数学って何勉強するの？'),'数学');
 console.log('PASS row overview uses observed headings/row geometry for natural questions and bare keywords, excluding specific time/price questions');
+// Spaced headings are stored as separate glyphs in some Japanese PDFs.
+items.push(
+  ...[...'重点目標'].map((str,index)=>cell(str,300+18*index,45)),
+  cell('数',60,90),cell('学',60,100),
+  cell('基礎的な概念を理解する。',230,92),
+  cell('論理的に考える力を育てる。',230,104),
+  cell('隣の欄',640,100),
+);
+// Keep this regression independent from the existing hall rows.
+const subjectItems=items.slice(-9);
+const subjectPage={...page,getTextContent:async()=>({items:subjectItems})};
+const subjectPdf={numPages:1,getPage:async()=>subjectPage};
+assert.deepEqual(await lookupTableCell(subjectPdf,'数学の重点目標は'),{
+  label:'数学の重点目標',answer:'基礎的な概念を理解する。\n論理的に考える力を育てる。',
+  evidence:[{page:1,quote:'基礎的な概念を理解する。\n論理的に考える力を育てる。'}],
+});
+// A heading cannot be constructed across a vertical cell border.
+subjectItems[2]=cell('目',602,45);
+subjectItems[3]=cell('標',620,45);
+subjectItems[0]=cell('重',562,45);
+subjectItems[1]=cell('点',580,45);
+assert.equal(await lookupTableCell(subjectPdf,'数学の重点目標は'),null);
+console.log('PASS spaced Japanese headings and vertical subject names stay within the matching table cell');
+
 import {layoutPdfText} from '../web/document-table.js';
 const verticalGlyph = (str,x,y)=>({str,dir:'ttb',width:10,transform:[10,0,0,10,x,y]});
 const verticalPage = layoutPdfText([
