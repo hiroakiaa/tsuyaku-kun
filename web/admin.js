@@ -1,3 +1,4 @@
+import {DOCUMENT_REVIEW_PRICE,documentUsageEstimate} from './cost-policy.js';
 import {diagnosticCsvRows,analysisInsightLines} from './analysis-insights.js';
 import {selectAnalysisSessions} from './analysis-session.js';
 import {installDocumentKeyboardHost} from './document-keyboard-host.js';
@@ -139,9 +140,10 @@ export function documentTranslationReport(el,exchange=()=>150,exchangeInput) {
   estimate.replaceChildren(
    el('h3','質問チャット・資料翻訳の費用目安'),
    el('p','質問チャットはGPT-6 Lunaを使用します。10ページの資料全文を渡す比較10問で、生成1問平均約 '+yen(0.00826401/10)+'、100問で約 '+yen(0.00826401*10)+'。通常は関連箇所を絞って回答するため、質問と資料により変動します。'),
+   el('p','根拠が確認できない項目はGPT-6.1 Terraで1回再確認します。再確認1回あたり、入力10,000・出力200トークンの場合は約 '+yen(documentUsageEstimate({model:DOCUMENT_REVIEW_PRICE.model,input:10000,output:200,cached:0}))+'（入力キャッシュなしの例）。'),
    el('p','資料翻訳は1言語・1ページあたり入力1,000／出力1,000トークンとした場合、約 '+yen(0.002)+'。10ページで約 '+yen(0.02)+'。'),
    el('p','要約・目次の翻訳も入出力トークン数に応じて費用がかかります。保存済みの訳を再利用できた場合の追加翻訳API費用は0円です。'),
-   el('p','1ドル '+rate+'円で換算。質問の追加確認、検索用の埋め込み、OCR、無料枠・クレジットは試算対象外です。'),
+   el('p','1ドル '+rate+'円で換算。検索用の埋め込み、OCR、無料枠・クレジットは試算対象外です。'),
   );
  };
  render();

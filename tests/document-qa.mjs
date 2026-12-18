@@ -68,6 +68,7 @@ try {
   documentPages[3]='施設の受付は入口の右にあります。';
   documentPages[15]='施設の休館日は火曜日です。';
   let calls=0;
+  const models=[];
   const translatedTexts=[];
   globalThis.fetch=async (_url,{body})=>{
     const messages=JSON.parse(body).messages;
@@ -77,7 +78,10 @@ try {
       const translation=text==='入口の右です。' ? 'To the right of the entrance.' : 'Tuesday.';
       return Response.json({choices:[{finish_reason:'stop',message:{content:translation}}]});
     }
-    const passages=JSON.parse(messages.at(-1).content).資料;
+    const input=JSON.parse(messages.at(-1).content);
+    const passages=input.資料;
+    models.push(JSON.parse(body).model);
+    if (JSON.parse(body).model==='gpt-6.1-terra') assert.deepEqual(input.未確認項目,['休館日']);
     calls++;
     const items=passages.length<documentPages.length
       ? [{label:'受付',answer:'入口の右です。',sources:[{page:4,quote:documentPages[3]}]},
@@ -128,10 +132,65 @@ try {
   assert.deepEqual(translatedEvents[allTranslations].replaceItems.map(item=>item.evidence[0].page),[4,16]);
   assert.deepEqual(translatedTexts,['入口の右です。','火曜日です。']);
   assert.equal(translatedEvents.at(-1).done,true);
+  assert.deepEqual(models,Array.from({length:3},()=>['gpt-6-luna','gpt-6.1-terra']).flat());
 } finally {
   globalThis.fetch=originalFetch;
 }
 console.log('PASS full review retains earlier grounded answers and completes missing items');
+
+{
+  const pages=['資料室は校舎の西側にあります。'];
+  const grounded={label:'資料室の場所',answer:'校舎の西側です。',sources:[{page:1,quote:pages[0]}]};
+  const ungrounded={...grounded,sources:[{page:2,quote:pages[0]}]};
+  const correct={...grounded,answer:'校舎の西側にあります。'};
+  for (const {first,second,cited,review} of [
+    {first:grounded,cited:true,review:false},
+    {first:ungrounded,second:correct,cited:true,review:true},
+    {first:ungrounded,second:ungrounded,cited:false,review:true},
+    {first:ungrounded,second:null,cited:false,review:true},
+  ]) {
+    const calls=[],ledger=[];
+    let stored;
+    const environment={OPENAI_DOCUMENT_QA_KEY:'test',ROOMS:{idFromName:name=>name,get:()=>({
+      async fetch(url,options) {
+        if (url.endsWith('/data')) return Response.json({pages,owner:'author'});
+        if (url.endsWith('/usage')) ledger.push(JSON.parse(options.body));
+        if (url.includes('/answer/')) {
+          if(options?.method==='POST')stored=JSON.parse(options.body);
+          else return Response.json(stored??null);
+        }
+        return Response.json(null);
+      },
+    })}};
+    globalThis.fetch=async (_url,{body})=>{
+      const {model,reasoning_effort,messages}=JSON.parse(body);
+      calls.push(model);
+      assert.equal(reasoning_effort,'low');
+      assert.equal(JSON.parse(messages.at(-1).content).資料.length,1);
+      const item=model==='gpt-6-luna' ? first : second;
+      if (!item) return new Response(null,{status:503});
+      return Response.json({model,usage:{prompt_tokens:100,completion_tokens:20,prompt_tokens_details:{cached_tokens:5,cache_write_tokens:10}},
+        choices:[{finish_reason:'stop',message:{content:JSON.stringify({items:[item]})}}]});
+    };
+    const ask=async()=>await(await documents(new Request('https://test/documents/20000000-0000-0000-0000-000000000000/ask',{
+      method:'POST',body:JSON.stringify({question:'資料室の場所を教えてください。'}),
+    }),environment,{uid:'author'})).json();
+    try {
+      const result=await ask();
+      assert.deepEqual(calls,review?['gpt-6-luna','gpt-6.1-terra']:['gpt-6-luna']);
+      assert.deepEqual(result.pages,cited?[1]:[]);
+      assert.equal(result.items[0].answer,cited ? (review?correct:first).answer : null);
+      assert.equal(result.reviewModel,review&&second?'gpt-6.1-terra':undefined);
+      assert.equal(ledger.some(row=>row.operation==='answer-review'&&row.cacheWrite===10),Boolean(review&&second));
+      if (cited) {
+        assert.deepEqual((await ask()).pages,[1]);
+        assert.equal(calls.length,review?2:1,'Verified answers are reused');
+      }
+    } finally {globalThis.fetch=originalFetch;}
+  }
+}
+console.log('PASS Terra only reviews unsupported questions and retains source validation, cache reuse and failure handling');
+
 const japanesePages = Array.from({length:20},()=> '施設の紹介です。'.repeat(70));
 japanesePages[12] = '山 本 学 園の出願は11月20日までです。';
 const lexicalEnv = {

@@ -17,11 +17,14 @@ export const LIVE_TRANSLATION_USD_PER_MINUTE = 0.034;
 // Existing document-QA provider is used only to recover failed photo translation.
 export const PHOTO_RECOVERY_POLICY={checkedAt:'2026-11-19',model:'gpt-4.1-mini',inputPerMillion:.40,outputPerMillion:1.60,maxOutputTokens:1536,timeoutMs:12000,source:'https://developers.openai.com/api/docs/models/gpt-4.1-mini'};
 export const DOCUMENT_QA_PRICE={checkedAt:'2026-11-22',model:'gpt-4.1-mini',inputPerMillion:.40,cachedPerMillion:.10,outputPerMillion:1.60,source:'https://developers.openai.com/api/docs/models/gpt-4.1-mini'};
-export const DOCUMENT_ANSWER_PRICE={checkedAt:'2026-12-18',model:'gpt-6-luna',inputPerMillion:.10,cachedPerMillion:.01,outputPerMillion:.50,source:'https://developers.openai.com/api/docs/models/gpt-6-luna'};
+export const DOCUMENT_ANSWER_PRICE={checkedAt:'2026-12-18',model:'gpt-6-luna',inputPerMillion:.10,cachedPerMillion:.01,cacheWritePerMillion:.125,outputPerMillion:.50,source:'https://developers.openai.com/api/docs/models/gpt-6-luna'};
+export const DOCUMENT_REVIEW_PRICE={checkedAt:'2026-12-18',model:'gpt-6.1-terra',inputPerMillion:1,cachedPerMillion:.05,cacheWritePerMillion:1.25,outputPerMillion:5,source:'https://developers.openai.com/api/docs/models/gpt-6.1-terra'};
 export function documentUsageEstimate(usage){
- if(!usage||!['input','output','cached'].every(key=>Number.isFinite(usage[key])&&usage[key]>=0)||usage.cached>usage.input)return null;
+ const cacheWrite=usage?.cacheWrite??0;
+ if(!usage||!['input','output','cached'].every(key=>Number.isFinite(usage[key])&&usage[key]>=0)||!Number.isFinite(cacheWrite)||cacheWrite<0||usage.cached+cacheWrite>usage.input)return null;
  const model=usage.model;
- const price=/^gpt-6-luna(?:-\d{4}-\d{2}-\d{2})?$/u.test(model) ? DOCUMENT_ANSWER_PRICE : model===undefined||/^gpt-4\.1-mini(?:-2025-04-14)?$/u.test(model) ? DOCUMENT_QA_PRICE : null;
- if(!price)return null;
- return ((usage.input-usage.cached)*price.inputPerMillion+usage.cached*price.cachedPerMillion+usage.output*price.outputPerMillion)/1e6;
+ const price=/^gpt-6\.1-terra(?:-\d{4}-\d{2}-\d{2})?$/u.test(model) ? DOCUMENT_REVIEW_PRICE
+  : /^gpt-6-luna(?:-\d{4}-\d{2}-\d{2})?$/u.test(model) ? DOCUMENT_ANSWER_PRICE : model===undefined||/^gpt-4\.1-mini(?:-2025-04-14)?$/u.test(model) ? DOCUMENT_QA_PRICE : null;
+ if(!price || cacheWrite && price.cacheWritePerMillion===undefined)return null;
+ return ((usage.input-usage.cached-cacheWrite)*price.inputPerMillion+usage.cached*price.cachedPerMillion+cacheWrite*(price.cacheWritePerMillion??0)+usage.output*price.outputPerMillion)/1e6;
 }
