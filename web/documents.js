@@ -2,7 +2,7 @@ import {answerCitations,citationOnPage,citationRanges} from './document-citation
 import {processDocumentFiles,processDocumentChat} from './document-file-batch.js';
 import {nextDocumentTranslation} from './document-translation-queue.js';
 import {preventCompositionSubmit,documentFilename} from './document-interaction.js';
-const DOCUMENT_RELEASE='307';
+const DOCUMENT_RELEASE='308';
 import {numericText} from './document-values.js?v=1';
 import {unreadablePages} from './document-reading-quality.js?v=2';
 import {installDocumentFirstHelp} from './document-first-help.js?v=1';
@@ -1989,6 +1989,7 @@ async function reader() {
     const section = append(answer,'section','','answer-item');
     append(section,'h4',item.label);
     renderAnswerText(section,item,animate);
+    if (item.originalFallback) append(section,'p','翻訳を表示できなかったため、資料の原文を表示しています。','fine');
     if (item.answer && item.englishAnswer) {
       const english=append(section,'p',item.englishAnswer,'answer-english');
       english.lang='en';
@@ -2082,7 +2083,7 @@ async function reader() {
       const namedPrice=/^[\p{L}\p{N}]{2,24}は(?:何円|いくら)(?:ですか)?[?？。]?$/u;
       const priceQuestion=value=>barePrice.test(value?.trim()??'') || namedPrice.test(value?.trim()??'');
       const priceContext=priceQuestion(question) || priceQuestion(previousQuestion);
-      if (!answerLanguage && sourceType==='pdf' && (!doc.convertedWorksheet || materials.length) && (priceContext || /の/.test(question) || tableOverviewEntity(question) || /^what is the .+ (?:for|of) /i.test(question))) {
+      if (sourceType==='pdf' && (!doc.convertedWorksheet || materials.length) && (priceContext || /の/.test(question) || tableOverviewEntity(question) || /^what is the .+ (?:for|of) /i.test(question))) {
         let item;
         try {
           const pdf=await getOriginalPdf();
@@ -2100,6 +2101,21 @@ async function reader() {
           item ??= await lookupAlignedTableCell(pdf,question);
           if(!item&&tableOverviewEntity(question))item=await lookupTableCell(pdf,question,{overview:true});
         } catch {}
+        if (item && answerLanguage) {
+          const [source,...otherSources]=item.evidence??[];
+          // Only translate a literal source cell here. Computed and composite answers use the normal pipeline.
+          if (!source || otherSources.length || item.answer!==source.quote) item=null;
+          else {
+            const translated=await request(api+'/translate',{
+              method:'POST',
+              signal:AbortSignal.any([controller.signal,AbortSignal.timeout(10000)]),
+              body:JSON.stringify({section:'answer-source',language:answerLanguage,page:source.page,quote:source.quote}),
+            }).catch(()=>null);
+            controller.signal.throwIfAborted();
+            if (translated?.text?.trim()) item={...item,answer:translated.text,answerLanguage};
+            else item={...item,originalFallback:true};
+          }
+        }
         if (item) {
           renderAnswerItem(append(log,'div','','bubble'),item);
           entry.items.push(item);

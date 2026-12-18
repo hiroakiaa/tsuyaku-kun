@@ -29,7 +29,7 @@ export function tableOverviewEntity(question){
 }
 export async function lookupTableCell(pdf, question,{overview=false}={}) {
   const entity=overview?tableOverviewEntity(question):null;
-  const match = overview ? (entity?['',entity,'']:null) : /^([^の？?、]{2,40}?)の([^？?、]{2,40}?)(?:の基準(?:は)?|を教えて(?:ください)?|はいくら(?:ですか)?|は何(?:ですか|でしょうか)?|はいつ|はどこ|について(?:教えて(?:ください)?)?|として(?:何が挙げられていますか)?|は)?[？?。]?$/u.exec(compact(question));
+  const match = overview ? (entity?['',entity,'']:null) : /^([^の？?、]{2,40}?)の([^？?、]{2,40}?)(?:の基準(?:は)?|(?:が|を)知りたい(?:です)?|を教えて(?:ください)?|はいくら(?:ですか)?|は何(?:ですか|でしょうか)?|はいつ|はどこ|について(?:教えて(?:ください)?)?|として(?:何が挙げられていますか)?|は)?[？?。]?$/u.exec(compact(question));
   if (!match) return null;
   const [,rowName,columnName]=match;
   const normalizeLabel = text=>compact(text).replace(/(?:高等学校|高校)$/u,'');

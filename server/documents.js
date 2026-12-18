@@ -1075,8 +1075,32 @@ export async function documents(request,env,auth,photoCatalog=documentPhotoCatal
   if (action==='translate') {
     const input=await request.text();
     if (input.length>MAX_TEXT*2) return fail('翻訳するページと言語を確認してください。',413);
-    const {page,language:code,layoutText,diagramText,section,level}=JSON.parse(input);
+    const {page,language:code,layoutText,diagramText,section,level,quote}=JSON.parse(input);
     const language=answerLanguages.get(code);
+    if (section==='answer-source') {
+      const pageText=Number.isInteger(page) ? record.pages[page-1] : undefined;
+      if (!language || code==='ja' || typeof pageText!=='string' ||
+          typeof quote!=='string' || quote.length>2000) return fail('回答の原文を確認してください。');
+      // A vertically read PDF cell can be split by neighboring columns in the saved text.
+      const source=normalized(pageText).replaceAll('|','');
+      const fragments=quote.split(/\n/u).map(line=>line.trim()).filter(Boolean);
+      let position=0;
+      const verified=fragments.length>0 && fragments.every(fragment=>{
+        const text=normalized(fragment).replaceAll('|','');
+        const at=text && source.indexOf(text,position);
+        if (!text || at<0) return false;
+        position=at+text.length;
+        return true;
+      });
+      if (!verified) return fail('回答の原文を資料内で確認できませんでした。',422);
+      const text=fragments.join(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(quote)?'':' ');
+      const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(
+        translationContextKey([section,DOCUMENT_MODEL,code,page,text],record.pages)));
+      const key=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+      return target.fetch('https://room/document/page-translation/'+key,{
+        method:'POST',body:JSON.stringify({id,text,language,viewer:auth.uid,hasLayout:false})
+      });
+    }
     if (section==='summary' || section==='toc') {
       if (!language || code==='ja') return fail('翻訳する言語を確認してください。');
       let pageItems;

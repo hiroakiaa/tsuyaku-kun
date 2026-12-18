@@ -626,3 +626,23 @@ console.log('PASS PDF translation cache keys only change for edited pages or lan
     assert.deepEqual(item.evidence.map(source=>source.page),citations);
   }
 }
+
+{
+  const id='10000000-0000-4000-8000-000000000005';
+  const stored=['国 | 表現力を育成する。 | 言語活動に取り組む。\n語 | 言語感覚を豊かにする。'];
+  const forwarded=[];
+  const env={ROOMS:{idFromName:name=>name,get:()=>({fetch:async(url,options)=>{
+    if(url.endsWith('/data'))return Response.json({owner:'owner',pages:stored});
+    forwarded.push(JSON.parse(options.body));return Response.json({text:'Develop expressive skills and language awareness.'});
+  }})}};
+  const translate=quote=>documents(new Request('https://test/documents/'+id+'/translate',{
+    method:'POST',body:JSON.stringify({section:'answer-source',language:'en',page:1,quote}),
+  }),env,{uid:'viewer'});
+  assert.equal((await translate('表現力を育成する。\n言語感覚を豊かにする。')).status,200);
+  assert.equal(forwarded[0].text,'表現力を育成する。言語感覚を豊かにする。');
+  assert.equal(forwarded[0].viewer,'viewer');
+  assert.equal((await translate('表現力を育成する。\n資料にない文。')).status,422);
+  assert.equal((await translate('言語感覚を豊かにする。\n表現力を育成する。')).status,422);
+  assert.equal(forwarded.length,1);
+  console.log('PASS verified PDF table cell translation sends only the selected source fragments');
+}
