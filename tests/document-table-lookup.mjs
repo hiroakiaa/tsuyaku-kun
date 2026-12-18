@@ -65,6 +65,35 @@ subjectItems[1]=cell('点',580,45);
 assert.equal(await lookupTableCell(subjectPdf,'数学の重点目標は'),null);
 console.log('PASS spaced Japanese headings and vertical subject names stay within the matching table cell');
 
+{
+  const grid=(horizontal,vertical)=>{
+    const data=new Uint8ClampedArray(width*height*4).fill(255);
+    const ink=(x,y)=>data.fill(0,(y*width+x)*4,(y*width+x)*4+3);
+    for(const y of horizontal)for(let x=vertical[0];x<=vertical.at(-1);x++)ink(x,y);
+    for(const x of vertical)for(let y=horizontal[0];y<=horizontal.at(-1);y++)ink(x,y);
+    return data;
+  };
+  const axes=[20,200,600,1100];
+  const prior=grid([235,264,323,365],axes);
+  let next=grid([22,72,119],axes);
+  let rendered;
+  document.createElement=()=>({getContext:()=>({getImageData:()=>({data:rendered})})});
+  const first={...page,getTextContent:async()=>({items:[
+    ...[...'重点目標'].map((str,index)=>cell(str,300+18*index,248)),
+    cell('社会',55,285),cell('社会科の目標',230,287),
+  ]}),render:()=>{rendered=prior;return {promise:Promise.resolve()};}};
+  const second={...page,getTextContent:async()=>({items:[
+    cell('数',55,40),cell('学',55,55),cell('論理的な思考を育てる。',230,42),
+    cell('小テストを活用する。',630,42),cell('理科',55,88),cell('実験する。',230,88),
+  ]}),render:()=>{rendered=next;return {promise:Promise.resolve()};}};
+  const continued={numPages:2,getPage:async n=>[first,second][n-1]};
+  assert.deepEqual((await lookupTableCell(continued,'数学の重点目標は')).evidence,
+    [{page:2,quote:'論理的な思考を育てる。'}]);
+  next=grid([22,72,119],[20,200,680,1100]);
+  assert.equal(await lookupTableCell(continued,'数学の重点目標は'),null,'Different column rules must not inherit the previous heading');
+}
+console.log('PASS a matching table continuation cites its own page; a different grid stays separate');
+
 import {layoutPdfText} from '../web/document-table.js';
 const verticalGlyph = (str,x,y)=>({str,dir:'ttb',width:10,transform:[10,0,0,10,x,y]});
 const verticalPage = layoutPdfText([

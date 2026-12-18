@@ -34,8 +34,11 @@ export async function lookupTableCell(pdf, question,{overview=false}={}) {
   const [,rowName,columnName]=match;
   const normalizeLabel = text=>compact(text).replace(/(?:高等学校|高校)$/u,'');
   const matches=[];
+  let continuation=[];
 
   for (let number=1; number<=pdf.numPages; number++) {
+    const previousTable=continuation;
+    continuation=[];
     const {page,items}=await pageText(pdf,number);
     if(overview&&![...rowName].every(char=>items.some(item=>item.str?.includes(char))))continue;
 
@@ -62,7 +65,7 @@ export async function lookupTableCell(pdf, question,{overview=false}={}) {
       }
       return [];
     });
-    if (!headers.length) continue;
+    if (!headers.length && !previousTable.length) continue;
     const canvas=document.createElement('canvas');
     canvas.width=Math.ceil(viewport.width);
     canvas.height=Math.ceil(viewport.height);
@@ -84,12 +87,11 @@ export async function lookupTableCell(pdf, question,{overview=false}={}) {
       }
     }
     const columnBands=new Map();
-    for (const header of headers) {
-      const top=rules.findLast(y=>y<header.y);
-      const bottom=rules.find(y=>y>header.y);
-      if(top==null || bottom==null) continue;
-      const bandKey=top+':'+bottom,columns=columnBands.get(bandKey)??[];
-      if(!columnBands.has(bandKey))for(let x=0;x<width;x++) {
+    const columnsBetween=(top,bottom)=>{
+      const bandKey=top+':'+bottom;
+      if(columnBands.has(bandKey))return columnBands.get(bandKey);
+      const columns=[];
+      for(let x=0;x<width;x++) {
         let count=0;
         for(let y=top+1;y<bottom;y++) if(dark(x,y)) count++;
         if(count>(bottom-top)*0.8) {
@@ -98,10 +100,33 @@ export async function lookupTableCell(pdf, question,{overview=false}={}) {
         }
       }
       columnBands.set(bandKey,columns);
+      return columns;
+    };
+    const sameColumns=(a,b)=>a.length===b.length&&a.every((x,i)=>Math.abs(x-b[i])<=3);
+    const firstRule=rules[0];
+    const hasContentOutside=(from,to)=>cells.some(cell=>cell.y>from&&cell.y<to&&/[\p{L}]/u.test(cell.text));
+    const bands=headers.flatMap(header=>{
+      const top=rules.findLast(y=>y<header.y);
+      const bottom=rules.find(y=>y>header.y);
+      if(top==null || bottom==null)return [];
+      const columns=columnsBetween(top,bottom);
       const left=columns.findLast(x=>x<=header.x+1);
       const right=columns.find(x=>x>header.x+3);
+      if(left==null||right==null||(header.lastX??header.x)>=right)return [];
+      return [{header,bottom,columns,left,right}];
+    });
+    // A continuation must start near the page top with exactly the same ruled columns.
+    if(firstRule<height*.18 && rules[1]!=null && !hasContentOutside(0,firstRule)){
+      const firstColumns=columnsBetween(firstRule,rules[1]);
+      for(const prior of previousTable){
+        if(sameColumns(prior.columns,firstColumns)&&!bands.some(band=>band.bottom===rules[1]&&band.left===prior.left)){
+          bands.push({...prior,bottom:firstRule,continued:true});
+        }
+      }
+    }
+    for (const {header,bottom,columns,left,right,continued} of bands) {
       const schoolLeft=columns[0], schoolRight=columns[1];
-      if(left==null || right==null || schoolRight==null || left<schoolRight || (header.lastX??header.x)>=right) continue;
+      if(schoolRight==null || left<schoolRight) continue;
       const schoolRules = rules.filter(y=>{
         let count=0;
         for(let x=schoolLeft+2;x<schoolRight-2;x++) {
@@ -109,13 +134,16 @@ export async function lookupTableCell(pdf, question,{overview=false}={}) {
         }
         return count>(schoolRight-schoolLeft)*0.65;
       });
+      let tableEnd=bottom;
       for(let i=0;i<schoolRules.length-1;i++) {
         const start=schoolRules[i], end=schoolRules[i+1];
         if(start<bottom) continue;
+        if(continued && (start!==tableEnd || !sameColumns(columns,columnsBetween(start,end))))break;
+        tableEnd=end;
         const row=cells.filter(cell=>cell.y>start && cell.y<end);
         const school=row.filter(cell=>cell.x>=schoolLeft && cell.x<schoolRight).sort((a,b)=>a.y-b.y);
         const label=compact(school.map(cell=>cell.text).join('')).replace(/(?:高等学校|高校)$/u,'');
-        if(label!==normalizeLabel(rowName) && !label.includes(normalizeLabel(rowName))) continue;
+        if(label!==normalizeLabel(rowName) && (continued || !label.includes(normalizeLabel(rowName)))) continue;
         const values=row.filter(cell=>cell.x>left && cell.x<right).sort((a,b)=>Math.abs(a.y-b.y)<2 ? a.x-b.x : a.y-b.y);
         const quote=values.map(cell=>cell.text.trim()).filter(Boolean).join('\n');
         const key = [number,start,end,left,right].join(':');
@@ -124,6 +152,11 @@ export async function lookupTableCell(pdf, question,{overview=false}={}) {
           if(prior)matches.splice(matches.indexOf(prior),1);
           matches.push({key,rowKey:[number,start,end].join(':'),left,right,headerY:header.y,headerName:header.text,label,exact:label===normalizeLabel(rowName),answer:quote,evidence:[{page:number,quote}]});
         }
+      }
+      const lastStart=schoolRules.at(-2);
+      if(!overview && tableEnd>height*.74 && lastStart>=bottom &&
+        !hasContentOutside(tableEnd+2,height) && sameColumns(columns,columnsBetween(lastStart,tableEnd))){
+        continuation.push({header,columns,left,right});
       }
     }
   }
