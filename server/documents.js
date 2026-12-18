@@ -330,6 +330,32 @@ function monthlyDismissal(evidence) {
   return null;
 }
 
+function lookupDismissalPeriods(pages,question) {
+  const match=/^((?:1[0-2]|[1-9])月(?:(?:と|、)(?:1[0-2]|[1-9])月){0,5})の部活(?:動)?終了時刻(?:と|、)下校完了時刻(?:を)?(?:、)?(?:(?:月ごとに区別して|それぞれ))?(?:教えて(?:ください)?|は何時(?:ですか)?|は)?[?。]?$/u.exec(normalized(question));
+  if (!match) return null;
+  const months=[...new Set(match[1].split(/と|、/u).map(month=>Number(month.slice(0,-1))))];
+  const observations=new Map(months.map(month=>[month,[]]));
+  for (const [index,text] of pages.entries()) {
+    for (const line of text.split(/\r?\n/u)) {
+      const row=/(?<!\d)(1[0-2]|[1-9])\s*月?\s*[~〜～]\s*(1[0-2]|[1-9])\s*月\s*\(\s*((?:[01]?\d|2[0-3]):[0-5]\d)\s*部活(?:動)?終了\s*[,、]\s*((?:[01]?\d|2[0-3]):[0-5]\d)\s*下校(?:完了|終了)\s*\)/u.exec(line.normalize('NFKC'));
+      if (!row) continue;
+      const [,start,end,club,leave]=row;
+      for (const month of months) {
+        if ((month-Number(start)+12)%12<=(Number(end)-Number(start)+12)%12) {
+          observations.get(month).push({club,leave,page:index+1,quote:line.trim()});
+        }
+      }
+    }
+  }
+  const values=months.map(month=>{
+    const [first,...rest]=observations.get(month);
+    return first && rest.every(item=>item.club===first.club && item.leave===first.leave) ? {...first,month} : null;
+  });
+  if (values.some(value=>!value)) return null;
+  return {label:'部活終了と下校完了',answer:values.map(({month,club,leave})=>month+'月：部活終了 '+club+'、下校完了 '+leave).join('\n'),
+    evidence:values.map(({page,quote})=>({page,quote}))};
+}
+
 function lookupGroupedAdmissionFee(pages,question) {
   const query = question.normalize('NFKC').toLowerCase();
   if (!/\b(?:admission|entry|entrance)\b/u.test(query) || !/\b(?:fee|price|cost|how much)\b/u.test(query)) return null;
@@ -1362,8 +1388,8 @@ export async function documents(request,env,auth,photoCatalog=documentPhotoCatal
       }
     }
     const courseFee = !language && record.sourceType==='pdf' ? lookupCourseFee(record.pages,currentQuestion,previousQuestion) : null;
-    const directFee = groupedFee ?? courseFee;
-    const items = directFee ? [directFee] : lookupItems(worksheetQuestion);
+    const directAnswer = groupedFee ?? courseFee ?? (record.sourceType==='pdf' ? lookupDismissalPeriods(record.pages,currentQuestion) : null);
+    const items = directAnswer ? [directAnswer] : lookupItems(worksheetQuestion);
     if (items.length) {
       if (request.headers.get('Accept')==='application/x-ndjson') {
         return new Response([...items.map(item=>JSON.stringify({item})),JSON.stringify({done:true})].join('\n')+'\n',{

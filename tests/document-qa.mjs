@@ -378,6 +378,20 @@ for (const [question,label,answer] of [
   assert.deepEqual(events,[{item:{label,answer,evidence:[{page:2,quote:dismissalTable}]}},{done:true}]);
 }
 console.log('PASS localized dismissal reads completion column and preserves source');
+{
+  const question='1月と4月の部活終了時刻、下校完了時刻を、月ごとに区別して教えてください。';
+  const winter='下校時刻 ････ １２～１月（16:00 部活終了、16:15 下校終了）';
+  const rest='２～１１月（16:15 部活終了、16:30 下校完了）';
+  const env={ROOMS:{idFromName:name=>name,get:()=>({
+    fetch:async url=>Response.json(url.endsWith('/data')
+      ? {pages:['学校案内',winter+'\n'+rest,winter+'\n'+rest],owner:'author',sourceType:'pdf'} : null),
+  })}};
+  const result=await (await documents(new Request('https://test/documents/10000000-0000-0000-0000-000000000000/ask',{
+    method:'POST',body:JSON.stringify({question}),
+  }),env,{uid:'author'})).json();
+  assert.deepEqual(result.items,[{label:'部活終了と下校完了',answer:'1月：部活終了 16:00、下校完了 16:15\n4月：部活終了 16:15、下校完了 16:30',evidence:[{page:2,quote:winter},{page:2,quote:rest}]}]);
+}
+
 
 {
   const scheduleCases = [
