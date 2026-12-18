@@ -57,6 +57,10 @@ assert.deepEqual(await lookupTableCell(subjectPdf,'数学の重点目標は'),{
   label:'数学の重点目標',answer:'基礎的な概念を理解する。\n論理的に考える力を育てる。',
   evidence:[{page:1,quote:'基礎的な概念を理解する。\n論理的に考える力を育てる。'}],
 });
+for(const question of ['数学の重点目標として','数学の重点目標として何が挙げられていますか？','数学の重点目標は何ですか？','数学の重点目標について教えてください。']){
+  assert.equal((await lookupTableCell(subjectPdf,question)).label,'数学の重点目標',question);
+}
+assert.equal(await lookupTableCell(subjectPdf,'数学の重点目標として適切な例を考えてください'),null);
 // A heading cannot be constructed across a vertical cell border.
 subjectItems[2]=cell('目',602,45);
 subjectItems[3]=cell('標',620,45);
