@@ -9,7 +9,7 @@ export function recoverablePhotoFailure(error){
 }
 export async function runPhotoRecovery(env,input,fetcher=fetch){
  if(!env.OPENAI_DOCUMENT_QA_KEY)throw Object.assign(Error('翻訳の接続を回復しています。'),{status:503});
- const body={model:P.model,messages:input.messages,temperature:0,max_completion_tokens:P.maxOutputTokens,response_format:{type:'json_object'},store:false};
+ const body={model:P.model,messages:input.messages,reasoning_effort:'none',max_completion_tokens:P.maxOutputTokens,response_format:{type:'json_object'},store:false};
  return guardedAi(env,P.model,body,async()=>{
   const response=await fetcher('https://api.openai.com/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+env.OPENAI_DOCUMENT_QA_KEY,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(P.timeoutMs)});
   const data=await response.json();if(!response.ok)throw Object.assign(Error('翻訳サービスとの接続を回復できませんでした。'),{status:response.status,aiFailure:{reason:response.status===429&&data.error?.code==='insufficient_quota'?'quota':[401,403].includes(response.status)?'auth':'service'}});

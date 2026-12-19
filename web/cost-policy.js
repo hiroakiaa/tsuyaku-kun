@@ -15,7 +15,7 @@ export function scenarioKey(source,targets){const s=translationScenario(source,t
 export const LIVE_TRANSLATION_USD_PER_MINUTE = 0.034;
 
 // Existing document-QA provider is used only to recover failed photo translation.
-export const PHOTO_RECOVERY_POLICY={checkedAt:'2026-11-19',model:'gpt-4.1-mini',inputPerMillion:.40,outputPerMillion:1.60,maxOutputTokens:1536,timeoutMs:12000,source:'https://developers.openai.com/api/docs/models/gpt-4.1-mini'};
+export const PHOTO_RECOVERY_POLICY={checkedAt:'2026-12-19',model:'gpt-6-luna',inputPerMillion:.10,outputPerMillion:.50,maxOutputTokens:1536,timeoutMs:12000,source:'https://developers.openai.com/api/docs/models/gpt-6-luna'};
 export const DOCUMENT_QA_PRICE={checkedAt:'2026-11-22',model:'gpt-4.1-mini',inputPerMillion:.40,cachedPerMillion:.10,outputPerMillion:1.60,source:'https://developers.openai.com/api/docs/models/gpt-4.1-mini'};
 export const DOCUMENT_ANSWER_PRICE={checkedAt:'2026-12-18',model:'gpt-6-luna',inputPerMillion:.10,cachedPerMillion:.01,cacheWritePerMillion:.125,outputPerMillion:.50,source:'https://developers.openai.com/api/docs/models/gpt-6-luna'};
 export const DOCUMENT_REVIEW_PRICE={checkedAt:'2026-12-18',model:'gpt-6.1-terra',inputPerMillion:1,cachedPerMillion:.05,cacheWritePerMillion:1.25,outputPerMillion:5,source:'https://developers.openai.com/api/docs/models/gpt-6.1-terra'};
