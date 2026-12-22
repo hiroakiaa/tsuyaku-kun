@@ -191,6 +191,72 @@ console.log('PASS full review retains earlier grounded answers and completes mis
 }
 console.log('PASS Terra only reviews unsupported questions and retains source validation, cache reuse and failure handling');
 
+{
+  const {answerQuestionVariants}=await import('../server/document-answer-question.js');
+  const key=q=>answerQuestionVariants(q)[0];
+  assert.equal(key('令和９年度の学年色について教えてください。'),key('令和9年度の学年色は何色ですか？'));
+  assert.notEqual(key('令和9年度の学年色は何色ですか？'),key('令和10年度の学年色は何色ですか？'));
+  assert.notEqual(key('雨天時の持ち物は何ですか？'),key('晴天時の持ち物は何ですか？'));
+  assert.notEqual(key('雨天時の持ち物は何ですか？'),key('雨天時以外の持ち物は何ですか？'));
+  assert.deepEqual(answerQuestionVariants('今年の学年色は何色ですか？'),[]);
+  assert.deepEqual(answerQuestionVariants('いつですか？'),[]);
+  assert.deepEqual(answerQuestionVariants('1月の時間は何時ですか？ 4月は？'),[]);
+  assert.deepEqual(answerQuestionVariants('学校の費用はどこですか？'),[]);
+
+  const pages=['雨天時の持ち物はレインコートです。晴天時の持ち物は帽子です。'];
+  const entries=new Map([['document',{pages,owner:'author',visibility:'shared'}]]);
+  let oldCacheKey;
+  const storage={
+    get:async key=>Array.isArray(key) ? new Map(key.filter(name=>entries.has(name)).map(name=>[name,entries.get(name)])) : entries.get(key),
+    list:async ({prefix})=>new Map([...entries].filter(([name])=>name.startsWith(prefix))),
+    put:async (key,value)=>entries.set(key,value),
+    transaction:fn=>fn(storage),
+  };
+  const env={OPENAI_DOCUMENT_QA_KEY:'test',ROOMS:{idFromName:name=>name,get:()=>({
+    fetch:async(url,options)=>{
+      if(url.endsWith('/data')) return Response.json(entries.get('document'));
+      if(url.endsWith('/usage')) return Response.json({ok:true});
+      if (!oldCacheKey && url.includes('/answer/')) oldCacheKey=new URL(url).searchParams.get('alternative');
+      return documentStorage(new Request(url,options),storage,env);
+    }
+  })}};
+  let calls=0;
+  globalThis.fetch=async (_url,{body})=>{
+    calls++;
+    const request=JSON.parse(body);
+    const {質問:q}=JSON.parse(request.messages.at(-1).content);
+    const answer=q.includes('晴天時')?'帽子':'レインコート';
+    return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({items:[{
+      label:'持ち物',answer,sources:[{page:1,quote:q.includes('晴天時')?'晴天時の持ち物は帽子です。':'雨天時の持ち物はレインコートです。'}],
+    }]})}}]});
+  };
+  try {
+    const ask=async (question,uid='author',extra={})=>await(await documents(new Request('https://test/documents/20000000-0000-0000-0000-000000000000/ask',{
+      method:'POST',body:JSON.stringify({question,...extra}),
+    }),env,{uid})).json();
+    const a=await ask('雨天時の持ち物について教えてください。');
+    assert.equal(a.answer,'レインコート');
+    const canonical=[...entries.keys()].find(name=>name.startsWith('/document/answer/'));
+    assert.ok(oldCacheKey);
+    entries.set('/document/answer/'+oldCacheKey,entries.get(canonical));
+    entries.delete(canonical);
+    const b=await ask('雨天時の持ち物は何ですか？','another-user');
+    assert.equal(b.answer,a.answer);
+    assert.equal(b.reuse,'saved-answer');
+    assert.deepEqual(b.pages,[1]);
+    assert.equal(calls,1);
+    assert.equal((await ask('晴天時の持ち物は何ですか？')).answer,'帽子');
+    assert.equal(calls,2);
+    assert.equal((await ask('雨天時の持ち物は何ですか？','another-user',{previousQuestion:'用意する時期は？'})).reuse,undefined);
+    assert.equal(calls,3);
+    entries.set('document',{...entries.get('document'),revision:1});
+    assert.equal((await ask('雨天時の持ち物は何ですか？')).reuse,undefined);
+    assert.equal(calls,4);
+  } finally {globalThis.fetch=originalFetch;}
+}
+console.log('PASS equivalent standalone document questions share citations with other readers; conditions, context and revisions stay separate');
+
+
 const japanesePages = Array.from({length:20},()=> '施設の紹介です。'.repeat(70));
 japanesePages[12] = '山 本 学 園の出願は11月20日までです。';
 const lexicalEnv = {

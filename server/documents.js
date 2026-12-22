@@ -1,3 +1,4 @@
+import {answerQuestionVariants} from './document-answer-question.js';
 import {lookupSchoolPolicy} from './document-school-policy.js';
 import {DOCUMENT_ANALYSIS_VERSION, prepareDocumentTopics, topicPassages} from './document-analysis.js';
 import {appendDocumentStorage} from './document-append.js';
@@ -1403,10 +1404,21 @@ export async function documents(request,env,auth,photoCatalog=documentPhotoCatal
       return reply({items,answer:items[0].answer,pages:[...new Set(items.flatMap(item=>item.evidence.map(source=>source.page)))]});
     }
   }
-  const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([DOCUMENT_ANSWER_MODEL,numericEvidenceVersion(record.pages),language??'',record.pages,record.materials ?? [],generationQuestion.trim(),...(Object.keys(savedGlossary).length?[savedGlossary]:[]),...(definedDocumentTerms(record.pages).length?[definedDocumentTerms(record.pages)]:[]),...(record.revision?[record.revision]:[])])));
-  const cacheKey = Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
-  const cacheUrl = 'https://room/document/answer/'+cacheKey;
-  const saved = await (await target.fetch(cacheUrl)).json();
+  // Contextual follow-ups keep their exact keys.
+  const variants=question===currentQuestion ? answerQuestionVariants(currentQuestion) : [];
+  const questions=[...new Set([variants[0]??currentQuestion,currentQuestion,...variants])];
+  const cacheScope=[DOCUMENT_ANSWER_MODEL,numericEvidenceVersion(record.pages),language??'',record.pages,record.materials ?? []];
+  const cacheContext=[...(Object.keys(savedGlossary).length?[savedGlossary]:[]),...(definedDocumentTerms(record.pages).length?[definedDocumentTerms(record.pages)]:[]),...(record.revision?[record.revision]:[])];
+  const keys=await Promise.all(questions.map(async variant=>{
+    const cacheQuestion=variant===currentQuestion ? generationQuestion
+      : language ? JSON.stringify({回答言語:language,英語併記:Boolean(bilingual),質問:variant}) : variant;
+    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([...cacheScope,cacheQuestion.trim(),...cacheContext])));
+    return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+  }));
+  const cacheUrl = 'https://room/document/answer/'+keys[0];
+  const lookupUrl=new URL(cacheUrl);
+  for (const key of keys.slice(1)) lookupUrl.searchParams.append('alternative',key);
+  const saved = await (await target.fetch(lookupUrl.href)).json();
   const cached = Array.isArray(saved) ? saved.map(item=>isBareAbsence(item?.answer)?{...item,answer:null,evidence:[]}:item) : null;
   const saveAnswer = items => target.fetch(cacheUrl,{method:'POST',body:JSON.stringify(items)}).catch(()=>{});
   const index = record.index ?? searchIndex(record.pages);
@@ -1472,7 +1484,7 @@ export async function documents(request,env,auth,photoCatalog=documentPhotoCatal
         await send({status:'資料から質問に関係する箇所を探しています…'});
         if (cached) {
           for (const item of cached) await send({item});
-          await send({done:true});
+          await send({done:true,reuse:'saved-answer'});
           return;
         }
         const passages = await findPassages();
@@ -1528,7 +1540,7 @@ export async function documents(request,env,auth,photoCatalog=documentPhotoCatal
     if (needsFullDocument(items)) items = await reviewMissingAnswers(items);
     if (items.length && items.every(item=>item.answer)) await saveAnswer(items);
   }
-  return reply({items,answer:items.map(item=>item.answer ?? noAnswer).join('\n') || noAnswer,reviewModel,
+  return reply({items,answer:items.map(item=>item.answer ?? noAnswer).join('\n') || noAnswer,reviewModel,...(cached ? {reuse:'saved-answer'} : {}),
     ...(record.owner===auth.uid && semanticIndex ? {semanticIndex} : {}),
     pages:[...new Set(items.flatMap(item=>item.evidence.map(source=>source.page)))]});
 }
@@ -1830,7 +1842,16 @@ export async function documentStorage(request,storage,env) {
     });
   }
   if (/^\/document\/answer\/[a-f0-9]{64}$/.test(path)) {
-    if (request.method==='GET') return reply(await storage.get(path) ?? null);
+    if (request.method==='GET') {
+      const alternatives=new URL(request.url).searchParams.getAll('alternative').slice(0,10)
+        .filter(key=>/^[a-f0-9]{64}$/u.test(key)).map(key=>'/document/answer/'+key);
+      const preferred=await storage.get(path);
+      if (Array.isArray(preferred) || !alternatives.length) return reply(preferred ?? null);
+      const candidates=[...new Set(alternatives.filter(key=>key!==path))];
+      if (!candidates.length) return reply(null);
+      const entries=await storage.get(candidates);
+      return reply(candidates.map(key=>entries.get(key)).find(Array.isArray) ?? null);
+    }
     const items = await request.json();
     await storage.transaction(async tx=>{
       if (!await tx.get('document')) return;
