@@ -482,6 +482,60 @@ console.log('PASS legacy document remains available after its alarm and can be r
   assert.deepEqual(checked,['document:'+legacy,'document:'+removed]);
 }
 console.log('PASS shared library retains existing older documents and excludes removed entries');
+{
+  const id='50000000-0000-0000-0000-000000000000';
+  const endpoint='https://test/documents/'+id;
+  const records=new Map();
+  const published=new Set();
+  let throttled=false;
+  let limits=0;
+  const environment={
+    SHARED_DOCUMENT_DELETE_PASSWORD:'2468',
+    SHARED_DOCUMENT_DELETE_LIMIT:{limit:async ({key})=>{
+      assert.equal(key,'viewer:other');
+      limits++;
+      return {success:!throttled};
+    }},
+    ROOMS:{idFromName:name=>name,get:name=>({
+      fetch:async (url,options)=>{
+        if(name==='__document_library__'){
+          assert.equal(options.method,'DELETE');
+          published.delete(options.body);
+          return Response.json({ok:true});
+        }
+        assert.equal(name,'document:'+id);
+        return documentStorage(new Request(url,options),{
+          get:async key=>key==='document'?records.get(id):undefined,
+          deleteAll:async()=>{records.delete(id);},
+        },environment);
+      },
+    })},
+  };
+  const restore=visibility=>{
+    records.set(id,{owner:'owner',visibility});
+    if(visibility==='shared')published.add(id);
+  };
+  const remove=(uid,path='remove',body)=>documents(new Request(endpoint+'/'+path,{method:'POST',body}),environment,{uid});
+  restore('shared');
+  assert.equal((await remove('other')).status,403);
+  assert.equal((await remove('other','remove-shared','2468')).status,404);
+  assert.equal((await remove('other','remove-with-password','1357')).status,403);
+  assert.ok(records.has(id)&&published.has(id));
+  assert.equal((await remove('other','remove-with-password','②４６８')).status,400);
+  throttled=true;
+  assert.equal((await remove('other','remove-with-password','2468')).status,429);
+  throttled=false;
+  assert.equal((await remove('other','remove-with-password','２４6８')).status,200);
+  assert.ok(!records.has(id)&&!published.has(id));
+  restore('shared');
+  assert.equal((await remove('owner')).status,200);
+  assert.ok(!records.has(id)&&!published.has(id));
+  restore('device');
+  assert.equal((await remove('other','remove-with-password','2468')).status,403);
+  assert.ok(records.has(id));
+  assert.equal(limits,5);
+}
+console.log('PASS shared deletion accepts the creator or a normalized password and protects private documents');
 const yearlyAdmissionPages = [
   'R8入試表\nA1 校名 | J1 一般入試\nA2 青空高校 | J2 9科14以上',
   'R9入試表\nA1 校名 | J1 一般入試\nA2 青空高校 | J2 9科16以上',

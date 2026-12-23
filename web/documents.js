@@ -3,7 +3,7 @@ import {processDocumentFiles,processDocumentChat} from './document-file-batch.js
 import {documentFileOrder} from './document-file-order.js';
 import {nextDocumentTranslation} from './document-translation-queue.js';
 import {preventCompositionSubmit,documentFilename} from './document-interaction.js';
-const DOCUMENT_RELEASE='312';
+const DOCUMENT_RELEASE='313';
 import {numericText} from './document-values.js?v=1';
 import {unreadablePages} from './document-reading-quality.js?v=2';
 import {installDocumentFirstHelp} from './document-first-help.js?v=1';
@@ -250,7 +250,47 @@ function documentLibrary() {
     $('#library-viewed').addEventListener('click',render);
     render();
   }
-  return add;
+  return {add,forget:id=>save(entries.filter(entry=>entry.id!==id))};
+}
+
+function confirmDocumentRemoval(doc,onRemoved) {
+  const dialog=$('#remove-document-dialog');
+  const form=dialog.querySelector('form');
+  const password=form.elements.password;
+  const cancel=form.querySelector('[type="button"]');
+  const submit=form.querySelector('[type="submit"]');
+  const status=form.querySelector('[role="status"]');
+  const requiresPassword=!doc.canRemove;
+  form.reset();
+  password.disabled=!requiresPassword;
+  password.closest('label').hidden=!requiresPassword;
+  dialog.querySelector('.remove-document-note').textContent=doc.shared
+    ? '「'+doc.title+'」を削除すると、すべての端末で閲覧できなくなります。'
+    : '「'+doc.title+'」を削除します。';
+  status.textContent='';
+  cancel.onclick=()=>dialog.close();
+  dialog.oncancel=event=>{if(submit.disabled)event.preventDefault();};
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if (submit.disabled || event.isComposing) return;
+    submit.disabled=cancel.disabled=true;
+    status.textContent='';
+    try {
+      await request('/documents/'+doc.id+(requiresPassword?'/remove-with-password':'/remove'),{
+        method:'POST',...(requiresPassword ? {body:password.value} : {}),
+      });
+      form.reset();
+      dialog.close();
+      onRemoved();
+    } catch(error) {
+      status.textContent=error.message;
+      if (requiresPassword) { password.focus(); password.select(); }
+    } finally {
+      submit.disabled=cancel.disabled=false;
+    }
+  };
+  dialog.onclose=()=>form.reset();
+  dialog.showModal();
 }
 
 async function appendChatMaterial(chatId,file,status) {
@@ -273,7 +313,7 @@ async function appendChatMaterial(chatId,file,status) {
 function teacher() {
   show('#teacher');
   installLocalIcons($('#content'));
-  const saveGuide = documentLibrary();
+  const {add:saveGuide} = documentLibrary();
   const status = $('#upload-status');
   const estimate=$('#create-estimate');
   const fileInput = $('#upload [name="pdf"]');
@@ -419,7 +459,7 @@ async function reader() {
    const open=()=>{input.value=doc.title;status.textContent='';editor.showModal();};
    for(const title of [$('#pdf-heading'),$('#doc-title')]){title.classList.add('document-title-editable');title.setAttribute('role','button');title.tabIndex=0;title.title='資料名を変更';title.setAttribute('aria-label','資料名を変更');title.onclick=open;title.onkeydown=event=>{if(['Enter',' '].includes(event.key)){event.preventDefault();open();}};}
    preventCompositionSubmit(form,input);
-   form.onsubmit=async event=>{event.preventDefault();save.disabled=true;try{const result=await request(api+'/title',{method:'POST',body:JSON.stringify({title:input.value.trim()})});doc.title=result.title;for(const selector of ['#doc-title','#pdf-heading','#ask-heading'])$(selector).textContent=doc.title;document.title=doc.title+'｜資料QA君';documentLibrary()({id,title:doc.title});editor.close();}catch(error){status.textContent=error.message;}finally{save.disabled=false;}};
+   form.onsubmit=async event=>{event.preventDefault();save.disabled=true;try{const result=await request(api+'/title',{method:'POST',body:JSON.stringify({title:input.value.trim()})});doc.title=result.title;for(const selector of ['#doc-title','#pdf-heading','#ask-heading'])$(selector).textContent=doc.title;document.title=doc.title+'｜資料QA君';documentLibrary().add({id,title:doc.title});editor.close();}catch(error){status.textContent=error.message;}finally{save.disabled=false;}};
   }
   $('#ask-heading').textContent = doc.title;
   const dialog = $('#pdf-dialog');
@@ -1892,21 +1932,17 @@ async function reader() {
   const status = $('#answer-status');
   const remove = document.querySelector('#remove-guide');
   remove.hidden = !doc.canRemove;
-  remove.addEventListener('click',async ()=>{
-    if (!confirm('この資料の共有を終了しますか？')) return;
-    remove.disabled = true;
-    try {
-      await request(api+'/remove',{method:'POST'});
-      const createUrl = new URL(location.href);
-      createUrl.searchParams.delete('id');
-      createUrl.searchParams.delete('library');
-      createUrl.searchParams.set('create','1');
-      createUrl.searchParams.set('v',DOCUMENT_RELEASE);
-      location.replace(createUrl);
-    } catch (error) {
-      document.querySelector('#remove-status').textContent = error.message;
-      remove.disabled = false;
-    }
+  remove.onclick=()=>confirmDocumentRemoval({id,title:doc.title,shared:doc.shared,canRemove:true},()=>{
+    documentLibrary().forget(id);
+    const libraryUrl=new URL(location.href);
+    libraryUrl.searchParams.delete('id');
+    libraryUrl.searchParams.delete('library');
+    libraryUrl.searchParams.set('v',DOCUMENT_RELEASE);
+    if (doc.shared) {
+      libraryUrl.searchParams.delete('create');
+      try { sessionStorage.setItem('tsuyaku-library-view',JSON.stringify({shared:true})); } catch {}
+    } else libraryUrl.searchParams.set('create','1');
+    location.replace(libraryUrl);
   });
   const askForm = $('#ask-form');
   const button = askForm.querySelector('button');
@@ -2375,6 +2411,7 @@ try {
     const sharedPanel=$('#library-shared-panel'), sharedStatus=$('#shared-status');
     const sharedList=$('#shared-list');
     let sharedEntries,sharedLoading,sharedError='';
+    const removedSharedEntries=new Set();
     let lastSharedRequest=0;
 
     function selectLibrary(shared) {
@@ -2406,6 +2443,26 @@ try {
         const body=append(card,'div','','library-card-body');
         const link=append(body,'a',entry.title);
         link.href='?id='+encodeURIComponent(entry.id)+'&v='+DOCUMENT_RELEASE;
+        const remove=append(card,'button','','library-remove');
+        remove.type='button';
+        remove.title='共通資料を削除';
+        remove.setAttribute('aria-label',entry.title+'を削除');
+        remove.append(localIcon('trash'));
+        remove.onclick=async ()=>{
+          remove.disabled=true;
+          try {
+            const doc=await request('/documents/'+entry.id+'/remove');
+            confirmDocumentRemoval({...doc,id:entry.id,shared:true},()=>{
+              removedSharedEntries.add(entry.id);
+              localLibrary.forget(entry.id);
+              sharedEntries=sharedEntries.filter(item=>item.id!==entry.id);
+              renderShared();
+              sharedStatus.textContent='共通資料を削除しました。';
+            });
+          } catch(error) {
+            sharedStatus.textContent=error.message;
+          } finally {remove.disabled=false;}
+        };
       }
     }
 
@@ -2414,7 +2471,7 @@ try {
       lastSharedRequest=Date.now();
       if (!sharedEntries) sharedStatus.textContent='共通の資料を読み込んでいます…';
       sharedLoading=request('/documents/library').then(entries=>{
-        sharedEntries=entries;
+        sharedEntries=entries.filter(entry=>!removedSharedEntries.has(entry.id));
         sharedError='';
         renderShared();
       }).catch(error=>{
@@ -2441,7 +2498,7 @@ try {
       if (libraryView.viewed) viewedButton.click();
       if (libraryView.search) { searchToggle.click(); search.value=libraryView.search; search.blur(); }
     }
-    documentLibrary();
+    const localLibrary=documentLibrary();
     for (const element of [allButton,viewedButton]) element.addEventListener('click',renderShared);
     search.addEventListener('input',renderShared);
 

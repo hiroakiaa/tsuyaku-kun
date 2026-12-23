@@ -902,6 +902,25 @@ async function streamAnswers(response,emit,env,operation) {
   } finally { await reader.cancel().catch(()=>{}); }
 }
 
+async function readDeletePassword(request) {
+  const reader=request.body?.getReader();
+  if (!reader) return '';
+  const bytes=new Uint8Array(24);
+  let length=0;
+  for (;;) {
+    const {value,done}=await reader.read();
+    if (done) break;
+    if (length+value.length>bytes.length) {
+      await reader.cancel();
+      return '';
+    }
+    bytes.set(value,length);
+    length+=value.length;
+  }
+  return new TextDecoder().decode(bytes.subarray(0,length)).trim()
+    .replace(/[０-９]/gu,digit=>String(digit.charCodeAt(0)-0xff10));
+}
+
 async function readMaterial(env,file,form,ext) {
     let pages;
     if (['png','jpeg','jpg','webp'].includes(ext)) {
@@ -1005,7 +1024,7 @@ export async function documents(request,env,auth,photoCatalog=documentPhotoCatal
     queueSummary(env,target);
     return reply({id,createdAt},201);
   }
-  const match = /^\/documents\/([a-f0-9-]{36})(?:\/(pdf|ask|remove|replace|append|material|toc|text|translate|summary|title|vision))?$/.exec(pathname);
+  const match = /^\/documents\/([a-f0-9-]{36})(?:\/(pdf|ask|remove|remove-with-password|replace|append|material|toc|text|translate|summary|title|vision))?$/.exec(pathname);
   if (!match) return fail('資料が見つかりません。',404);
   const [,id,action] = match;
   const target = env.ROOMS.get(env.ROOMS.idFromName('document:'+id));
@@ -1058,8 +1077,23 @@ export async function documents(request,env,auth,photoCatalog=documentPhotoCatal
     return updated;
   }
   if (action==='pdf' && request.method==='GET') return target.fetch('https://room/document/pdf',{headers:{'X-Document-Viewer':auth.uid}});
-  if (action==='remove' && request.method==='POST') {
-    const removed = await target.fetch('https://room/document/remove',{method:'POST',body:auth.uid});
+  if (action==='remove' && request.method==='GET') {
+    return target.fetch('https://room/document/remove-options',{headers:{'X-Document-Viewer':auth.uid}});
+  }
+  if (['remove','remove-with-password'].includes(action) && request.method==='POST') {
+    const passwordRemoval=action==='remove-with-password';
+    let credential=auth.uid;
+    if (passwordRemoval) {
+      if (!env.SHARED_DOCUMENT_DELETE_LIMIT) return fail('パスワードでの削除は利用できません。',503);
+      const key=request.headers.get('CF-Connecting-IP') || 'viewer:'+auth.uid;
+      if (!(await env.SHARED_DOCUMENT_DELETE_LIMIT.limit({key})).success) {
+        return fail('入力回数の上限です。少し待ってから再試行してください。',429);
+      }
+      credential=await readDeletePassword(request);
+      if (!/^\d{4}$/u.test(credential)) return fail('パスワードは数字4桁で入力してください。',400);
+    }
+    const path=passwordRemoval ? '/document/remove-shared' : '/document/remove';
+    const removed = await target.fetch('https://room'+path,{method:'POST',body:credential});
     if (removed.ok) await library.fetch('https://room/document/library',{method:'DELETE',body:id}).catch(()=>{});
     return removed;
   }
@@ -1210,7 +1244,7 @@ export async function documents(request,env,auth,photoCatalog=documentPhotoCatal
     const {summary,ready,items}=documentSummaryView(record);
     const analysisReady=summary?.revision===(record.revision??0) && summary.analysisVersion===DOCUMENT_ANALYSIS_VERSION;
     if (!analysisReady && (summary?.revision!==(record.revision??0) || (summary.pendingVersion!==DOCUMENT_ANALYSIS_VERSION || (summary.nextAttempt??0)<=Date.now()))) queueSummary(env,target);
-    return reply({title:record.title,items,readingQuality:record.readingQuality??[],summaryReady:Boolean(ready),analysisReady,analyzedPageCount:analysisReady?summary.analyzedPageCount:0,toc:validatedToc(record,record.pages.slice(0,record.originalPageCount ?? record.pages.length)),materials:record.materials ?? [],sourceType:record.sourceType ?? 'pdf',convertedWorksheet:record.convertedWorksheet===true,revision:record.revision ?? 0,pageCount:record.originalPageCount ?? record.pages.length,canRemove:record.owner===auth.uid});
+    return reply({title:record.title,items,readingQuality:record.readingQuality??[],summaryReady:Boolean(ready),analysisReady,analyzedPageCount:analysisReady?summary.analyzedPageCount:0,toc:validatedToc(record,record.pages.slice(0,record.originalPageCount ?? record.pages.length)),materials:record.materials ?? [],sourceType:record.sourceType ?? 'pdf',convertedWorksheet:record.convertedWorksheet===true,revision:record.revision ?? 0,pageCount:record.originalPageCount ?? record.pages.length,shared:record.visibility==='shared',canRemove:record.owner===auth.uid});
   }
   if (Number(request.headers.get('content-length')) > 4096) return fail('質問は300文字までです。',413);
   const input = await request.text();
@@ -1903,8 +1937,22 @@ export async function documentStorage(request,storage,env) {
     const chunks = await storage.get(keys);
     return reply({...record,documentTopics,pages:JSON.parse(keys.map(key=>chunks.get(key)).join(''))});
   }
-  if (path==='/document/remove' && request.method==='POST') {
-    if (record.owner!==await request.text()) return fail('作成者だけが共有を終了できます。',403);
+  if (path==='/document/remove-options' && request.method==='GET') {
+    const shared=record.visibility==='shared';
+    const canRemove=record.owner===request.headers.get('X-Document-Viewer');
+    if (!shared && !canRemove) return fail('資料が見つかりません。',404);
+    return reply({title:record.title,shared,canRemove});
+  }
+  if (['/document/remove','/document/remove-shared'].includes(path) && request.method==='POST') {
+    const credential=await request.text();
+    if (path==='/document/remove') {
+      if (record.owner!==credential) return fail('作成者だけが資料を削除できます。',403);
+    } else {
+      if (record.visibility!=='shared') return fail('パスワードで削除できるのは共通資料のみです。',403);
+      const password=env.SHARED_DOCUMENT_DELETE_PASSWORD;
+      if (typeof password!=='string' || !/^\d{4}$/u.test(password)) return fail('パスワードでの削除は利用できません。',503);
+      if (credential!==password) return fail('パスワードが違います。',403);
+    }
     await storage.deleteAll();
     return reply({ok:true});
   }

@@ -802,3 +802,27 @@ dialog.panel{margin:auto;box-sizing:border-box;max-width:calc(100vw - 1.5rem);ma
 .library-tools #library-search-toggle:is(:hover,[aria-expanded="true"]) {
   color: var(--qa-accent,var(--lime));
 }
+
+#remove-document-dialog {
+  width: min(29rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  margin: auto;
+  color: var(--ink);
+}
+#remove-document-dialog::backdrop { background: #000a; }
+.remove-document-note { margin-bottom: 1rem; overflow-wrap: anywhere; }
+#remove-document-dialog label[hidden],
+.remove-document-status:empty { display: none; }
+#remove-document-dialog input {
+  width: 100%;
+  min-height: 44px;
+  padding: .55rem .7rem;
+  border: 1px solid var(--line);
+  border-radius: .65rem;
+  background: var(--soft);
+  color: var(--ink);
+}
+.remove-document-status { color: #ffb4af; }
+.remove-document-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
+.remove-document-actions [type="submit"] { color: #ffb4af; }
