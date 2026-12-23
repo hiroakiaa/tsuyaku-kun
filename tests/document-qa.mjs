@@ -489,6 +489,8 @@ console.log('PASS shared library retains existing older documents and excludes r
   const published=new Set();
   let throttled=false;
   let limits=0;
+  const library=new Map();
+  const libraryStorage={get:async key=>library.get(key),put:async(key,value)=>library.set(key,value),transaction:async fn=>fn(libraryStorage)};
   const environment={
     SHARED_DOCUMENT_DELETE_PASSWORD:'2468',
     SHARED_DOCUMENT_DELETE_LIMIT:{limit:async ({key})=>{
@@ -499,6 +501,7 @@ console.log('PASS shared library retains existing older documents and excludes r
     ROOMS:{idFromName:name=>name,get:name=>({
       fetch:async (url,options)=>{
         if(name==='__document_library__'){
+          if (new URL(url).pathname==='/document/delete-session') return documentStorage(new Request(url,options),libraryStorage,environment);
           assert.equal(options.method,'DELETE');
           published.delete(options.body);
           return Response.json({ok:true});
@@ -525,13 +528,22 @@ console.log('PASS shared library retains existing older documents and excludes r
   throttled=true;
   assert.equal((await remove('other','remove-with-password','2468')).status,429);
   throttled=false;
-  assert.equal((await remove('other','remove-with-password','２４6８')).status,200);
+  const firstDelete=await remove('other','remove-with-password','２４6８');
+  assert.equal(firstDelete.status,200);
+  const {deleteSession}=await firstDelete.json();
+  assert.match(deleteSession,/^[a-f0-9-]{36}$/);
+  assert.ok(!records.has(id)&&!published.has(id));
+  restore('shared');
+  assert.equal((await remove('other','remove-with-session',crypto.randomUUID())).status,401);
+  assert.equal((await remove('another','remove-with-session',deleteSession)).status,401);
+  assert.equal((await remove('other','remove-with-session',deleteSession)).status,200);
   assert.ok(!records.has(id)&&!published.has(id));
   restore('shared');
   assert.equal((await remove('owner')).status,200);
   assert.ok(!records.has(id)&&!published.has(id));
   restore('device');
   assert.equal((await remove('other','remove-with-password','2468')).status,403);
+  assert.equal((await remove('other','remove-with-session',deleteSession)).status,403);
   assert.ok(records.has(id));
   assert.equal(limits,5);
 }

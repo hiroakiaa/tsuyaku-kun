@@ -2,4 +2,12 @@ import assert from 'node:assert/strict';import {documents} from '../server/docum
 const id='11111111-1111-4111-8111-111111111111',record={sourceType:'pdf',pages:['概要\n学校生活について説明します。','費用\n必要な費用を説明します。'],originalPageCount:2};let readable=true,saved;
 const env={ROOMS:{idFromName:n=>n,get:()=>({fetch:async(url,options)=>{const path=new URL(url).pathname;if(path==='/document/data'){assert.equal(options.headers['X-Document-Viewer'],'viewer');return Response.json(readable?record:{error:'not found'},{status:readable?200:404});}if(path==='/document/toc'){saved=JSON.parse(options.body);return Response.json(saved);}throw Error('Unexpected path '+path);}})}};
 const request=()=>documents(new Request('https://example.com/documents/'+id+'/toc',{method:'POST'}),env,{uid:'viewer'});
-const result=await request();assert.equal(result.status,200);assert.deepEqual(await result.json(),[{title:'概要',page:1},{title:'費用',page:2}]);record.toc=saved;saved=null;assert.equal((await request()).status,200);assert.equal(saved,null);readable=false;assert.equal((await request()).status,404);console.log('PASS POST toc reaches generator, short source-heading fallback without AI, cached reuse and read authorization');
+const result=await request();assert.equal(result.status,200);assert.deepEqual(await result.json(),[{title:'概要',page:1},{title:'費用',page:2}]);record.toc=saved;saved=null;assert.equal((await request()).status,200);assert.equal(saved,null);readable=false;assert.equal((await request()).status,404);
+readable=true;
+Object.assign(record,{bindingCover:true,pages:['','first','','second','third',''],originalPageCount:6,boundFiles:[{name:'最初.pdf',start:2,count:2},{name:'次の.docx',start:4,count:1},{name:'最後.xlsx',start:5,count:2}]});
+const expected=[{title:'最初.pdf',page:2},{title:'次の.docx',page:4},{title:'最後.xlsx',page:5}];
+assert.deepEqual(await (await request()).json(),expected);
+record.pages.push('append');record.originalPageCount++;record.materials=[{name:'追加.png',start:7,count:1}];
+assert.deepEqual(await (await request()).json(),[...expected,{title:'追加.png',page:7}]);
+assert.equal(saved,null);
+console.log('PASS POST toc reaches generator, short source-heading fallback without AI, cached reuse and read authorization');

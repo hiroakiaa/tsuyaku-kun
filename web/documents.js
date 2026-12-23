@@ -3,7 +3,7 @@ import {processDocumentFiles,processDocumentChat} from './document-file-batch.js
 import {documentFileOrder} from './document-file-order.js';
 import {nextDocumentTranslation} from './document-translation-queue.js';
 import {preventCompositionSubmit,documentFilename} from './document-interaction.js';
-const DOCUMENT_RELEASE='313';
+const DOCUMENT_RELEASE='314';
 import {numericText} from './document-values.js?v=1';
 import {unreadablePages} from './document-reading-quality.js?v=2';
 import {installDocumentFirstHelp} from './document-first-help.js?v=1';
@@ -123,14 +123,18 @@ function pdfPageTextStatus(text,number) {
   const pageNumberOnly=[String(number),'ページ'+number,number+'ページ','-'+number+'-'].includes(compact);
   return {requiresOcr:!compact || pageNumberOnly,pageNumberOnly};
 }
-async function extract(file, status) {
+async function extract(file, status,{bindingCover=false}={}) {
   let pdf, ocr;
   try {
     pdf = await openPdf({data:new Uint8Array(await file.arrayBuffer())});
     if (pdf.numPages > 40) throw new Error('40ページ以内のPDFを選んでください。');
     const pages = [];
     pages.readingQuality=[];
-    for (let n = 1; n <= pdf.numPages; n++) {
+    if (bindingCover) {
+      pages.push('');
+      pages.readingQuality.push({status:'blank'});
+    }
+    for (let n = bindingCover ? 2 : 1; n <= pdf.numPages; n++) {
       status.textContent = 'PDFを読んでいます… ' + n + ' / ' + pdf.numPages;
       const page = await pdf.getPage(n);
       // Older Safari supports stream readers without supporting stream iteration.
@@ -253,6 +257,7 @@ function documentLibrary() {
   return {add,forget:id=>save(entries.filter(entry=>entry.id!==id))};
 }
 
+let documentDeleteSession;
 function confirmDocumentRemoval(doc,onRemoved) {
   const dialog=$('#remove-document-dialog');
   const form=dialog.querySelector('form');
@@ -260,10 +265,15 @@ function confirmDocumentRemoval(doc,onRemoved) {
   const cancel=form.querySelector('[type="button"]');
   const submit=form.querySelector('[type="submit"]');
   const status=form.querySelector('[role="status"]');
-  const requiresPassword=!doc.canRemove;
+  const storageKey='tsuyaku-document-delete-session';
+  try { documentDeleteSession ??= sessionStorage.getItem(storageKey); } catch {}
+  let requiresPassword=!doc.canRemove && !documentDeleteSession;
+  function showPassword(visible) {
+    password.disabled=!visible;
+    password.closest('label').hidden=!visible;
+  }
   form.reset();
-  password.disabled=!requiresPassword;
-  password.closest('label').hidden=!requiresPassword;
+  showPassword(requiresPassword);
   dialog.querySelector('.remove-document-note').textContent=doc.shared
     ? '「'+doc.title+'」を削除すると、すべての端末で閲覧できなくなります。'
     : '「'+doc.title+'」を削除します。';
@@ -276,13 +286,24 @@ function confirmDocumentRemoval(doc,onRemoved) {
     submit.disabled=cancel.disabled=true;
     status.textContent='';
     try {
-      await request('/documents/'+doc.id+(requiresPassword?'/remove-with-password':'/remove'),{
-        method:'POST',...(requiresPassword ? {body:password.value} : {}),
+      const action=doc.canRemove?'remove':requiresPassword?'remove-with-password':'remove-with-session';
+      const result=await request('/documents/'+doc.id+'/'+action,{
+        method:'POST',...(doc.canRemove ? {} : {body:requiresPassword?password.value:documentDeleteSession}),
       });
+      if (result.deleteSession) {
+        documentDeleteSession=result.deleteSession;
+        try { sessionStorage.setItem(storageKey,documentDeleteSession); } catch {}
+      }
       form.reset();
       dialog.close();
       onRemoved();
     } catch(error) {
+      if (!doc.canRemove && !requiresPassword && error.status===401) {
+        documentDeleteSession=null;
+        try { sessionStorage.removeItem(storageKey); } catch {}
+        requiresPassword=true;
+        showPassword(true);
+      }
       status.textContent=error.message;
       if (requiresPassword) { password.focus(); password.select(); }
     } finally {
@@ -318,14 +339,25 @@ function teacher() {
   const estimate=$('#create-estimate');
   const fileInput = $('#upload [name="pdf"]');
   const createButton=$('#upload .create-guide');
-  const fileOrder=documentFileOrder(fileInput,$('#upload-file-order'),$('#upload-file-order-status'));
+  const titleField=$('#create-title-field');
+  const titleInput=titleField.querySelector('input');
+  const defaultTitle=files=>automaticDocumentTitle(files[0].name,new Date(),files.length>1?' ほか'+(files.length-1)+'資料':'');
+  let titleEdited=false;
+  const fileOrder=documentFileOrder(fileInput,$('#upload-file-order'),$('#upload-file-order-status'),()=>{
+    if (!titleEdited) titleInput.value=defaultTitle(fileOrder.files());
+  });
+  titleInput.addEventListener('input',()=>{titleEdited=Boolean(titleInput.value.trim());});
   let preflight;
   function preparePdf(file) {
     return extract(file,document.createElement('span')).then(pages=>({pages}),error=>({error}));
   }
   fileInput.addEventListener('change', async () => {
     if (createButton.disabled) return;
-    const file = fileInput.files[0];
+    const files=fileOrder.files();
+    const [file]=files;
+    titleEdited=false;
+    titleField.hidden=!file;
+    titleInput.value=file ? defaultTitle(files) : '';
     preflight = undefined;
     status.textContent = '';
     if (fileInput.files.length!==1 || !file || !/\.pdf$/i.test(file.name) || file.size>5000000) return;
@@ -348,7 +380,7 @@ function teacher() {
     const files = fileOrder.files();
     if (!files.length) return;
     if (baseData.get('visibility')==='shared' && !window.confirm('共通保管庫では誰でも閲覧できます。\n公開するファイル：\n'+files.map(file=>file.name).join('\n')+'\nこれらの資料を公開しますか？')) return;
-    fileInput.disabled = true;
+    fileInput.disabled = titleInput.disabled = true;
     button.disabled = true;
     fileOrder.setDisabled(true);
     $('#result').hidden = true;
@@ -366,13 +398,21 @@ function teacher() {
           const converted=await convertDocument(file);
           return {file:converted.file,pages:converted.image?await extract(converted.file,document.createElement('span')):converted.pages};
         },(file,index)=>{status.textContent=(index+1)+' / '+files.length+' 件目を読み込んでいます：'+file.name;});
+        status.textContent='目次を作成しています…';
+        const {addBindingCover}=await import('./document-binding-cover.js');
+        bundle=await addBindingCover(bundle);
       }
       const registerDocument = async (file,index) => {
       status.textContent = (index+1)+' / '+files.length+' 件目を登録しています：'+file.name;
       const data = new FormData();
       for (const [key,value] of baseData) if (key!=='pdf') data.append(key,value);
       data.set('pdf',bundle?.file??file);
-      data.set('title',automaticDocumentTitle(files[0].name)+(bundle?' ほか'+(files.length-1)+'資料':''));
+      data.set('title',titleInput.value.trim() || defaultTitle(files));
+      data.set('sourceName',files[0].name);
+      if (bundle) {
+        data.set('boundFiles',JSON.stringify(bundle.sources));
+        data.set('bindingCover','1');
+      }
       if(bundle){data.set('converted','1');data.set('pages',JSON.stringify(bundle.pages));data.set('readingQuality',JSON.stringify(bundle.pages.readingQuality));}
       if (!bundle && /\.pdf$/i.test(file.name)) {
         const {pages,error} = await (preflight?.file===file ? preflight.pending : preparePdf(file));
@@ -403,7 +443,7 @@ function teacher() {
       let outcome;
       if(bundle){const chatId=await registerDocument(bundle.file,0);outcome={chatId,successes:[{file:bundle.file,value:chatId}],errors:[]};}
       else outcome=await processDocumentChat(files,registerDocument,(chatId,file)=>appendChatMaterial(chatId,file,status));
-      fileInput.value = ''; fileOrder.reset(); preflight = undefined;
+      fileInput.value = ''; fileOrder.reset(); titleInput.value=''; titleField.hidden=true; preflight = undefined;
       status.textContent = outcome.successes.length+'件を登録しました。'+(outcome.errors.length ? ' 登録できなかった資料：'+outcome.errors.map(item=>item.file.name+'（'+item.error.message+'）').join('、')+'。再度選択してお試しください。' : ' 1つのチャットで質問できます。');
       if(!outcome.chatId) return;
       const createdId = outcome.chatId;
@@ -418,7 +458,7 @@ function teacher() {
     } finally {
       estimate.hidden = true;
       button.removeAttribute('aria-busy');
-      fileInput.disabled = false;
+      fileInput.disabled = titleInput.disabled = false;
       fileOrder.setDisabled(false);
       button.querySelector('span').textContent = '作成する';
       button.disabled = false;
@@ -660,6 +700,11 @@ async function reader() {
       }
     };
     let entries = doc.toc ?? [];
+    const fileToc=doc.fileToc===true;
+    if (fileToc) {
+      toc.classList.add('pdf-file-toc');
+      toc.setAttribute('aria-label','ファイルごとの目次');
+    }
     let loading = false;
     function renderContents() {
       toc.replaceChildren();
@@ -667,8 +712,9 @@ async function reader() {
         const button = append(toc,'button','','pdf-toc-entry');
         button.title = title;
         button.dataset.page = page;
-        append(button,'span',String(page),'pdf-toc-page');
-        append(button,'span',title,'pdf-toc-title');
+        if (fileToc) append(button,'span',title,'pdf-toc-title');
+        append(button,'span',fileToc?page+'ページ':String(page),'pdf-toc-page');
+        if (!fileToc) append(button,'span',title,'pdf-toc-title');
         button.type = 'button';
         button.onclick = () => {
           showContents(false);
@@ -677,7 +723,7 @@ async function reader() {
         };
       }
       syncContentsPage();
-      if (tocButton.getAttribute('aria-expanded')==='true') void translateSectionLabels('toc',[...toc.querySelectorAll('.pdf-toc-title')]);
+      if (!fileToc && tocButton.getAttribute('aria-expanded')==='true') void translateSectionLabels('toc',[...toc.querySelectorAll('.pdf-toc-title')]);
     }
     window.addEventListener('document-language-change',()=>{if (tocButton.getAttribute('aria-expanded')==='true' && entries.length) renderContents();});
     tocButton.replaceChildren(localIcon('list'));
@@ -836,6 +882,21 @@ async function reader() {
       await themeLegacyImageMargins(page,canvas);
       canvas.className='pdf-original-canvas';
       slot.prepend(canvas);
+      if (doc.bindingCover && Number(slot.dataset.page)===1) {
+        const annotations=await page.getAnnotations();
+        for (const [index,entry] of (doc.toc??[]).entries()) {
+          if (!annotations[index]?.rect) continue;
+          const [x1,y1,x2,y2]=viewport.convertToViewportRectangle(annotations[index].rect);
+          const link=append(slot,'button','','pdf-bound-cover-link');
+          link.type='button';
+          link.setAttribute('aria-label',entry.title+'、'+entry.page+'ページへ');
+          link.style.left=Math.min(x1,x2)/viewport.width*100+'%';
+          link.style.top=Math.min(y1,y2)/viewport.height*100+'%';
+          link.style.width=Math.abs(x2-x1)/viewport.width*100+'%';
+          link.style.height=Math.abs(y2-y1)/viewport.height*100+'%';
+          link.onclick=()=>void showPdf(entry.page);
+        }
+      }
       if(pendingCitationPage!==Number(slot.dataset.page))void highlightCitation(slot,page,viewport).catch(()=>{});
     } catch {
       const retry = document.createElement('button');
@@ -872,7 +933,7 @@ async function reader() {
     if (englishProgress.hidden) return;
     englishProgress.replaceChildren();
     const ready=readyEnglishPages.size;
-    englishProgress.append(`English · ${ready} / ${doc.pageCount}`);
+    englishProgress.append('English · '+ready+' / '+(doc.pageCount-Number(doc.bindingCover===true)));
     if (translationAccessError || [...englishFailures].some(([page,count])=>count>=2 && !readyEnglishPages.has(page))) {
       const retry=append(englishProgress,'button','Retry incomplete pages');
       retry.onclick=()=>{
@@ -994,7 +1055,7 @@ async function reader() {
   async function prefetchTranslations() {
     if (translationAccessError || prefetching || foregroundTranslation || document.hidden || navigator.onLine===false) return;
     if(!askDialog.open&&!dialog.open)return;
-    const next=nextDocumentTranslation({count:doc.pageCount,current:Number(pagePicker.value)||1,language:selectedLanguage,pending:pageTranslations,failures:prefetchFailures,englishFailures});
+    const next=nextDocumentTranslation({count:doc.pageCount,current:Number(pagePicker.value)||1,first:doc.bindingCover?2:1,language:selectedLanguage,pending:pageTranslations,failures:prefetchFailures,englishFailures});
     if (!next) return;
     prefetching=true;
     let delay=400;
@@ -1074,7 +1135,7 @@ async function reader() {
     translatedPage.hidden=true;
     delete translatedPage.dataset.translationReuse;
     translatedPage.lang=language==='ja-easy'?'ja':language;
-    if (!language) {
+    if (!language || (doc.bindingCover && page===1)) {
       setTranslationState('original',page,language);
       $('#pdf-translation-progress').hidden=true;
       restorePageViewport(preview,original,position);
@@ -1923,7 +1984,7 @@ async function reader() {
       const bundle=await appendDocumentBundle(await(await getOriginalPdf()).getData(),basePages,files,async file=>{
         if(/\.pdf$/i.test(file.name))return {file,pages:await extract(file,status)};
         const {convertDocument}=await import('./document-convert.js?v=95'),converted=await convertDocument(file);return {file:converted.file,pages:converted.image?await extract(converted.file,status):converted.pages};
-      },(file,index)=>{status.textContent=(index+1)+' / '+files.length+' 件目を読み込んでいます：'+file.name;});
+      },(file,index)=>{status.textContent=(index+1)+' / '+files.length+' 件目を読み込んでいます：'+file.name;},doc.bindingCover?doc.toc.map(({title,page})=>({name:title,start:page})):undefined);
       const data=new FormData();data.set('pdf',bundle.file);data.set('pages',JSON.stringify(bundle.pages));data.set('sources',JSON.stringify(bundle.sources));data.set('readingQuality',JSON.stringify(bundle.pages.readingQuality));data.set('revision',String(doc.revision??0));status.textContent='PDFと本文をまとめて保存しています…';
       const updated=await request(api+'/append',{method:'POST',body:data});try{const previous='document-qa-questions:'+id+(doc.revision?':'+doc.revision:''),next='document-qa-questions:'+id+':'+updated.revision;const saved=sessionStorage.getItem(previous);if(saved)sessionStorage.setItem(next,saved);const scroll=sessionStorage.getItem(previous+':scroll');if(scroll!==null)sessionStorage.setItem(next+':scroll',scroll);}catch{}readingPosition(id,{page:updated.start});addForm.reset();$('#material-dialog').close();location.reload();
     } catch(error) { status.textContent = error.message; }
@@ -1966,7 +2027,7 @@ async function reader() {
       }
       const form = new FormData();
       form.set('pdf',file);
-      const pages=await extract(file,status);
+      const pages=await extract(file,status,{bindingCover:!replacing && doc.bindingCover});
       form.set('pages',JSON.stringify(pages));
       form.set('readingQuality',JSON.stringify(pages.readingQuality??[]));
       status.textContent = '要点と目次を更新しています…';

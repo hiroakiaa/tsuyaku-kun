@@ -1,4 +1,4 @@
-export function documentFileOrder(input, list, status) {
+export function documentFileOrder(input, list, status, onReorder=()=>{}) {
   const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
   const animations=new WeakMap();
   const dialog=list.closest('dialog');
@@ -35,6 +35,7 @@ export function documentFileOrder(input, list, status) {
 
   function announce(row) {
     status.textContent=row.file.name+'を'+(rows.indexOf(row)+1)+'番目に移動しました。';
+    onReorder();
   }
 
   function scrollNearEdge(y) {

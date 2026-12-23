@@ -826,3 +826,25 @@ dialog.panel{margin:auto;box-sizing:border-box;max-width:calc(100vw - 1.5rem);ma
 .remove-document-status { color: #ffb4af; }
 .remove-document-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
 .remove-document-actions [type="submit"] { color: #ffb4af; }
+
+#upload #create-title-field[hidden] { display: none; }
+#pdf-toc.pdf-file-toc .pdf-toc-entry {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+}
+#pdf-toc.pdf-file-toc .pdf-toc-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#pdf-toc.pdf-file-toc .pdf-toc-page { justify-self: end; }
+.pdf-page-view .pdf-bound-cover-link {
+  position: absolute;
+  min-width: 0;
+  min-height: 0;
+  background: transparent;
+  border: 0;
+  border-radius: .35rem;
+  padding: 0;
+}
+.pdf-page-view .pdf-bound-cover-link:hover { background: rgb(55 75 26 / 14%); }
+.pdf-page-view .pdf-bound-cover-link:focus-visible { outline: 2px solid #617c33; }
