@@ -1,4 +1,4 @@
-import {evidenceMatchText} from '../web/document-query-text.js';
+import {evidenceMatchText,normalizeSchoolTerms} from '../web/document-query-text.js';
 
 export const DOCUMENT_ANALYSIS_VERSION = 2;
 
@@ -24,10 +24,11 @@ export function prepareDocumentTopics(topics, pages) {
 
 export function topicPassages(topics, pages, index, question) {
   if (!topics?.length) return null;
-  const query = topicText(question);
-  const matches = topics.filter(({term})=>[
-    term, term+'は', term+'とは', term+'は何ですか', term+'を教えてください', term+'について教えてください',
-  ].includes(query));
+  const query = normalizeSchoolTerms(topicText(question));
+  const matches = topics.filter(({term})=>{
+    const label=normalizeSchoolTerms(term);
+    return ['', 'は', 'とは', 'は何ですか', 'を教えてください', 'について教えてください'].some(suffix=>label+suffix===query);
+  });
   if (!matches.length || matches.length>3) return null;
   const selected = new Set();
   for (const {page,anchor} of matches) {

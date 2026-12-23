@@ -20,3 +20,32 @@ try{
  globalThis.fetch=async()=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({items:[{label:'cafe',answer:'Tuesday',sources:[{page:11,quote:'Cafe membership is available on Tuesday.'}]}]})}}]});assert.equal((await evaluateDocumentQuestion({OPENAI_DOCUMENT_QA_KEY:'test'},texts,'cafe','search')).items[0].answer,null);
 }finally{globalThis.fetch=saved;}
 console.log('PASS folded search locates original accented, wrapped and invisible-text pages while literal quotations stay exact');
+
+const schoolPages=[
+ '桜丘高等学校の受験料は12000円です。',
+ '西桜丘高校の受験料は56000円です。',
+ '桜丘高等専門学校の受験料は34000円です。',
+];
+const schoolEnv={ROOMS:{idFromName:name=>name,get:()=>({fetch:async url=>Response.json(url.endsWith('/data')?{pages:schoolPages,owner:'author',sourceType:'pdf'}:null)})}};
+const schoolAsk=async question=>(await documents(new Request('https://test/documents/10000000-0000-0000-0000-000000000000/ask',{method:'POST',body:JSON.stringify({question})}),schoolEnv,{uid:'author'})).json();
+for (const name of ['桜丘高校','桜丘高等学校']) {
+ const result=await schoolAsk(name+'の受験料はいくら？');
+ assert.equal(result.answer,'12000円');
+ assert.deepEqual(result.items[0].evidence,[{page:1,quote:schoolPages[0]}]);
+}
+assert.equal((await schoolAsk('西桜丘高等学校の受験料はいくら？')).answer,'56000円');
+assert.equal((await schoolAsk('桜丘高等専門学校の受験料はいくら？')).answer,'34000円');
+try {
+ const materials=Array.from({length:16},(_,i)=>('Unrelated landscape section '+i+'. ').repeat(28));
+ materials[11]=schoolPages[0];
+ globalThis.fetch=async(_url,{body})=>{
+  const {messages}=JSON.parse(body);
+  assert.ok(messages.some(message=>message.role==='system' && message.content.includes('「高校」は「高等学校」の略称')));
+  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({items:[{label:'受験料',answer:'12000円',sources:[{page:12,quote:schoolPages[0]}]}]})}}]});
+ };
+ const result=await evaluateDocumentQuestion({OPENAI_DOCUMENT_QA_KEY:'test'},materials,'桜丘高校の受験料','search');
+ assert.ok(result.candidatePages.includes(12));
+ assert.ok(result.candidatePages.length<materials.length);
+ assert.equal(result.items[0].answer,'12000円');
+} finally {globalThis.fetch=saved;}
+console.log('PASS school name variants match in deterministic and lexical paths with original evidence, distinct school types and school names');

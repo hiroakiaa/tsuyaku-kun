@@ -1,3 +1,4 @@
+import {normalizeSchoolTerms} from './document-query-text.js';
 const compact = text => text.normalize('NFKC').replace(/\s/g,'');
 
 const pdfPageText = new WeakMap();
@@ -59,7 +60,10 @@ export async function lookupTableCell(pdf, question,{overview=false}={}) {
     const previousTable=continuation;
     continuation=[];
     const {page,items}=await pageText(pdf,number);
-    if(overview&&![...rowName].every(char=>items.some(item=>item.str?.includes(char))))continue;
+    if (overview) {
+      const available=normalizeSchoolTerms(items.map(item=>item.str??'').join(''));
+      if (![...normalizeSchoolTerms(rowName)].every(char=>available.includes(char))) continue;
+    }
 
     const viewport=page.getViewport({scale:1200/page.getViewport({scale:1}).width});
     const cells=items.filter(item=>item.str?.trim()).map(item=>{

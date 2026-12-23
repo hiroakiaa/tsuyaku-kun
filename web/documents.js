@@ -1,10 +1,11 @@
+import {normalizeSchoolTerms} from './document-query-text.js';
 import {DOCUMENT_FILE_BYTES,DOCUMENT_PDF_PAGES,DOCUMENT_PDF_TEXT,DOCUMENT_APPEND_LIMIT} from './document-limits.js';
 import {answerCitations,citationOnPage,citationRanges} from './document-citation-state.js';
 import {processDocumentFiles,processDocumentChat} from './document-file-batch.js';
 import {documentFileOrder} from './document-file-order.js';
 import {nextDocumentTranslation} from './document-translation-queue.js';
 import {preventCompositionSubmit,documentFilename} from './document-interaction.js';
-const DOCUMENT_RELEASE='318';
+const DOCUMENT_RELEASE='319';
 import {numericText} from './document-values.js?v=1';
 import {unreadablePages} from './document-reading-quality.js?v=2';
 import {installDocumentFirstHelp} from './document-first-help.js?v=1';
@@ -189,7 +190,7 @@ function readingPosition(id, update) {
 }
 
 function filterLibrary(entries) {
-  const normalize = value => value.normalize('NFKC').toLowerCase();
+  const normalize = value => normalizeSchoolTerms(value.normalize('NFKC').toLowerCase());
   const term = normalize($('#library-search').value.trim());
   const createdAt = entry => entry.createdAt ?? (entry.expires ? entry.expires-30*86400000 : 0);
   const viewedOnly=$('#library-viewed').getAttribute('aria-pressed')==='true';
@@ -712,7 +713,7 @@ async function reader() {
     dialog.addEventListener('close',()=>setFindOpen(false));
     findPanel.querySelector('form').onsubmit = async event => {
       event.preventDefault();
-      const normalize = text=>text.normalize('NFKC').toLowerCase().replace(/\s+/g,'');
+      const normalize = text=>normalizeSchoolTerms(text.normalize('NFKC').toLowerCase().replace(/\s+/gu,''));
       const query = normalize(queryInput.value);
       if (!query) return;
       const submit = event.submitter;
