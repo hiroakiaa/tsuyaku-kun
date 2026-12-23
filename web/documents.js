@@ -354,11 +354,10 @@ function teacher() {
     titleField.hidden=!file;
     if (!titleEdited) titleInput.value=file ? defaultTitle(files) : '';
     createButton.disabled=!file || fileInput.disabled;
-    preflight = undefined;
+    if (preflight && !files.includes(preflight.file)) preflight=undefined;
     status.textContent = '';
     if (files.length!==1 || !file || !/\.pdf$/i.test(file.name) || file.size>5000000) return;
-    const progress = document.createElement('span');
-    const pending = extract(file,progress).then(pages=>({pages}),error=>({error}));
+    const pending = preflight?.pending ?? preparePdf(file);
     preflight = {file,pending};
     status.textContent = 'PDFの文字を確認しています…';
     const {error} = await pending;
@@ -390,7 +389,7 @@ function teacher() {
       if(files.length>1){
         const {combineChatFiles}=await import('./document-chat-bundle.js');
         bundle=await combineChatFiles(files,async file=>{
-          if(/\.pdf$/i.test(file.name)){const {pages,error}=await preparePdf(file);if(error)throw error;return {file,pages};}
+          if(/\.pdf$/i.test(file.name)){const {pages,error}=await (preflight?.file===file ? preflight.pending : preparePdf(file));if(error)throw error;return {file,pages};}
           const {convertDocument}=await import('./document-convert.js?v=95');
           const converted=await convertDocument(file);
           return {file:converted.file,pages:converted.image?await extract(converted.file,document.createElement('span')):converted.pages};

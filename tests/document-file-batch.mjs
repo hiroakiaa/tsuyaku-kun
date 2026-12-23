@@ -7,7 +7,12 @@ const result=await processDocumentFiles(files,async(file,index)=>{seen.push([fil
 assert.equal(maxActive,1);assert.deepEqual(seen,files.map((f,i)=>[f.name,i]));assert.deepEqual(result.successes.map(r=>r.value),['id-0','id-2']);assert.equal(result.errors[0].file.name,'failure.docx');
 let calls=0;const validation=await processDocumentFiles([{name:'huge.pdf',size:5000001},{name:'empty.pdf',size:0},{name:'bad.exe',size:5},{name:'ok.PDF',size:5000000}],async()=>++calls);
 assert.equal(calls,1);assert.equal(validation.errors.length,3);assert.equal(validation.successes.length,1);
-const html=await fs.readFile('documents.html','utf8');assert.match(html,/name="pdf"[^>]*multiple required/);assert.match(html,/name="file"[^>]*multiple required/);assert.doesNotMatch(html.match(/<form id="replace-pdf"[\s\S]*?<\/form>/)[0],/multiple/);
+const html=await fs.readFile('documents.html','utf8');for (const name of ['pdf','file']) {
+ const picker=html.match(new RegExp('<input type="file" name="'+name+'"[^>]*>'))?.[0];
+ assert.match(picker,/\bmultiple\b/);
+ // The picker is cleared after every selection. The ordered list gates submission.
+ assert.doesNotMatch(picker,/\brequired\b/);
+}assert.doesNotMatch(html.match(/<form id="replace-pdf"[\s\S]*?<\/form>/)[0],/multiple/);
 console.log('PASS sequential mixed-file registration, per-file validation, partial failures, no retries, both multi-select controls, single replacement');
 
 const {processDocumentChat}=await import('../web/document-file-batch.js');
