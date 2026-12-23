@@ -1,7 +1,8 @@
+import {DOCUMENT_BUNDLE_BYTES,DOCUMENT_BUNDLE_MB,DOCUMENT_BUNDLE_PAGES} from './document-limits.js';
 import {degrees,PDFDocument,PDFName} from './document-pdf-lib.mjs';
 
 const width=595,height=842;
-const left=48,right=547,firstRow=140,rowHeight=29;
+const left=48,right=547,firstRow=140;
 
 async function paint(pdf,w,h,draw) {
   const canvas=document.createElement('canvas');
@@ -24,6 +25,8 @@ function drawRowBackground(context,y,w,h,color) {
 
 export async function writeBindingCover(pdf,sources) {
   const cover=pdf.getPage(0);
+  const rowHeight=Math.min(29,(height-firstRow-36)/sources.length);
+  const baseline=Math.min(18,rowHeight-4);
   const picture=await paint(pdf,width,height,context=>{
     context.fillStyle='#fff';
     context.fillRect(0,0,width,height);
@@ -42,10 +45,10 @@ export async function writeBindingCover(pdf,sources) {
       context.textAlign='left';
       context.font='14px sans-serif';
       context.fillStyle='#222';
-      context.fillText(file.name,left+13,y+18,right-left-80);
+      context.fillText(file.name,left+13,y+baseline,right-left-80);
       context.textAlign='right';
       context.font='bold 14px sans-serif';
-      context.fillText('p. '+file.start,right-13,y+18);
+      context.fillText('p. '+file.start,right-13,y+baseline);
     }
   });
   cover.drawImage(picture,{x:0,y:0,width,height});
@@ -79,14 +82,14 @@ export async function numberBoundPages(pdf,from=1) {
 }
 
 export async function addBindingCover(bundle) {
-  if (bundle.pages.length>=160) throw Error('目次を含めて160ページまでです。');
+  if (bundle.pages.length>=DOCUMENT_BUNDLE_PAGES) throw Error('目次を含めて'+DOCUMENT_BUNDLE_PAGES+'ページまでです。');
   const pdf=await PDFDocument.load(await bundle.file.arrayBuffer());
   pdf.insertPage(0,[width,height]);
   const sources=bundle.sources.map(source=>({...source,start:source.start+1}));
   await writeBindingCover(pdf,sources);
   await numberBoundPages(pdf);
   const bytes=await pdf.save();
-  if (bytes.length>20000000) throw Error('目次を含む統合資料は20 MBまでです。');
+  if (bytes.length>DOCUMENT_BUNDLE_BYTES) throw Error('目次を含む統合資料は'+DOCUMENT_BUNDLE_MB+' MBまでです。');
   const pages=['',...bundle.pages];
   pages.readingQuality=[{status:'blank'},...bundle.pages.readingQuality];
   return {file:new File([bytes],bundle.file.name,{type:'application/pdf'}),pages,sources};

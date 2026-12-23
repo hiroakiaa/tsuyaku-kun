@@ -43,7 +43,7 @@ export const documentUiLabels=[
   ['共通保管庫にも掲載（誰でも閲覧できます）','List in the shared library (visible to everyone)','Publicar en la biblioteca compartida (visible para todos)'],
   ['資料ファイル','Document file','Archivo del documento'],
   ['例：新1年生の入学案内','Example: New student guide','Ejemplo: Guía para estudiantes nuevos'],
-  ['PDF（5 MB・40ページまで）、画像・Excel・Wordは1つのPDFに変換します','PDF up to 5 MB and 40 pages. Images, Excel and Word are converted to one PDF.','PDF de hasta 5 MB y 40 páginas. Las imágenes, Excel y Word se convierten en un PDF.'],
+  ['PDF（10 MB・80ページまで）、画像・Excel・Wordは1つのPDFに変換します','PDF up to 10 MB and 80 pages. Images, Excel and Word are converted to one PDF.','PDF de hasta 10 MB y 80 páginas. Las imágenes, Excel y Word se convierten en un PDF.'],
   ['保管先','Save to','Guardar en'],
   ['作成する','Create','Crear'],
   ['10～20秒ほどで完成します（目安）','Usually ready in 10–20 seconds','Normalmente listo en 10–20 segundos'],

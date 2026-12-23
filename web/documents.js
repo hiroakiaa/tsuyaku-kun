@@ -1,9 +1,10 @@
+import {DOCUMENT_FILE_BYTES,DOCUMENT_PDF_PAGES,DOCUMENT_PDF_TEXT,DOCUMENT_APPEND_LIMIT} from './document-limits.js';
 import {answerCitations,citationOnPage,citationRanges} from './document-citation-state.js';
 import {processDocumentFiles,processDocumentChat} from './document-file-batch.js';
 import {documentFileOrder} from './document-file-order.js';
 import {nextDocumentTranslation} from './document-translation-queue.js';
 import {preventCompositionSubmit,documentFilename} from './document-interaction.js';
-const DOCUMENT_RELEASE='316';
+const DOCUMENT_RELEASE='317';
 import {numericText} from './document-values.js?v=1';
 import {unreadablePages} from './document-reading-quality.js?v=2';
 import {installDocumentFirstHelp} from './document-first-help.js?v=1';
@@ -127,7 +128,7 @@ async function extract(file, status,{bindingCover=false}={}) {
   let pdf, ocr;
   try {
     pdf = await openPdf({data:new Uint8Array(await file.arrayBuffer())});
-    if (pdf.numPages > 40) throw new Error('40ページ以内のPDFを選んでください。');
+    if (pdf.numPages > DOCUMENT_PDF_PAGES) throw new Error(DOCUMENT_PDF_PAGES+'ページ以内のPDFを選んでください。');
     const pages = [];
     pages.readingQuality=[];
     if (bindingCover) {
@@ -167,7 +168,7 @@ async function extract(file, status,{bindingCover=false}={}) {
       pages.push(text);
     }
     if (!pages.some(page=>page.length >= 8)) throw new Error('PDFから検索できる文字を読み取れませんでした。文字が鮮明なPDFをお試しください。');
-    if (pages.join('').length > 22000) throw new Error('文字数が多すぎます。資料を分けてください。');
+    if (pages.join('').length > DOCUMENT_PDF_TEXT) throw new Error('PDFの本文は'+DOCUMENT_PDF_TEXT.toLocaleString('ja-JP')+'文字までです。資料を分けてください。');
     return pages;
   } catch (error) {
     if (error.name === 'PasswordException') throw new Error('パスワードのないPDFを使ってください。');
@@ -390,7 +391,7 @@ function teacher() {
     createButton.disabled=!file || fileInput.disabled;
     if (preflight && !files.includes(preflight.file)) preflight=undefined;
     status.textContent = '';
-    if (files.length!==1 || !file || !/\.pdf$/i.test(file.name) || file.size>5000000) return;
+    if (files.length!==1 || !file || !/\.pdf$/i.test(file.name) || file.size>DOCUMENT_FILE_BYTES) return;
     const pending = preflight?.pending ?? preparePdf(file);
     preflight = {file,pending};
     status.textContent = 'PDFの文字を確認しています…';
@@ -461,7 +462,8 @@ function teacher() {
         data.set('readingQuality',JSON.stringify(pages.readingQuality??[]));
       }
       const controller=new AbortController();
-      const deadline=setTimeout(()=>controller.abort(),60_000);
+      const uploadTime=data.get('pdf').size>20_000_000 ? 120_000 : 60_000;
+      const deadline=setTimeout(()=>controller.abort(),uploadTime);
       const {id:createdId,createdAt} = await request('/documents',{method:'POST',body:data,signal:controller.signal}).catch(error=>{
         if (controller.signal.aborted) throw new Error('資料の作成結果を確認できませんでした。時間をおいて、保管庫を確認してください。');
         throw error;
@@ -2003,7 +2005,7 @@ async function reader() {
   const addButton=addForm.querySelector('button[type=submit]');
   addButton.disabled=true;
   const appendOrder=documentFileOrder(addInput,$('#append-file-order'),$('#append-file-order-status'),{
-    limit:Math.max(0,8-materials.length),onChange:files=>{addButton.disabled=!files.length || addInput.disabled;},
+    limit:Math.max(0,DOCUMENT_APPEND_LIMIT-materials.length),onChange:files=>{addButton.disabled=!files.length || addInput.disabled;},
   });
   for (const button of document.querySelectorAll('.open-material')) {
     if (button.classList.contains('pdf-add')) button.prepend(localIcon('plus'));
@@ -2022,7 +2024,7 @@ async function reader() {
     appendOrder.setDisabled(true);
     status.textContent = '追加資料を読み込んでいます…';
     try {
-      if(materials.length+files.length>8)throw Error('追加資料は合計8件までです。');
+      if(materials.length+files.length>DOCUMENT_APPEND_LIMIT)throw Error('追加資料は合計'+DOCUMENT_APPEND_LIMIT+'件までです。');
       const {appendDocumentBundle}=await import('./document-append-bundle.js');
       const basePages=await request(api+'/text');basePages.readingQuality=doc.readingQuality;
       const bundle=await appendDocumentBundle(await(await getOriginalPdf()).getData(),basePages,files,async file=>{

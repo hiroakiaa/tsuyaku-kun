@@ -1,3 +1,4 @@
+import {DOCUMENT_BUNDLE_BYTES,DOCUMENT_BUNDLE_MB,DOCUMENT_BUNDLE_PAGES} from './document-limits.js';
 import {PDFDocument} from './document-pdf-lib.mjs';
 import {officePages} from './document-office.js?v=92';
 
@@ -55,7 +56,7 @@ export async function convertDocument(file){
         }
       }
       for(const block of blocks){
-        if(pages.length>=160)throw Error('変換後のPDFは160ページまでです。');
+        if(pages.length>=DOCUMENT_BUNDLE_PAGES)throw Error('変換後のPDFは'+DOCUMENT_BUNDLE_PAGES+'ページまでです。');
         clear();
         ctx.font='bold 26px sans-serif';
         ctx.fillText(title,50,65,1020);
@@ -79,6 +80,6 @@ export async function convertDocument(file){
     }
   }
   const result=new File([await pdf.save()],file.name.replace(/\.[^.]+$/,'.pdf'),{type:'application/pdf'});
-  if(result.size>20_000_000)throw Error('変換後のPDFは20 MBまでです。');
+  if(result.size>DOCUMENT_BUNDLE_BYTES)throw Error('変換後のPDFは'+DOCUMENT_BUNDLE_MB+' MBまでです。');
   return {file:result,pages,image};
 }

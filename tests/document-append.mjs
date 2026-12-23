@@ -3,3 +3,19 @@ const make=async w=>{const p=await PDFDocument.create();p.addPage([w,400]);retur
 let db=new Map([['document',{owner:'owner',pages:['Original'],revision:0}],['pdf:0',new Uint8Array([1])]]);const storage={transaction:async fn=>{const copy=structuredClone(db),tx={get:async key=>Array.isArray(key)?new Map(key.map(k=>[k,copy.get(k)])):copy.get(key),put:async values=>{for(const [k,v]of Object.entries(values))copy.set(k,v);},delete:async keys=>{for(const key of Array.isArray(keys)?keys:[keys])copy.delete(key);},list:async({prefix})=>new Map([...copy].filter(([k])=>k.startsWith(prefix)))};const res=await fn(tx);db=copy;return res;}};
 const input={owner:'owner',revision:0,pages:['Original','Added'],sources:[{name:'B.pdf',start:2,count:1}],readingQuality:[]};assert.equal((await appendDocumentStorage(storage,{...input,owner:'other'},new Uint8Array([2]))).status,403);assert.equal(db.get('document').revision,0);assert.equal((await appendDocumentStorage(storage,input,new Uint8Array([2]))).status,201);assert.equal(db.get('document').originalPageCount,2);assert.equal(db.get('document').revision,1);assert.deepEqual(db.get('document').pages,['Original','Added']);assert.equal(db.get('pdf:0')[0],2);assert.equal((await appendDocumentStorage(storage,input,new Uint8Array([9]))).status,409);assert.equal(db.get('pdf:0')[0],2);assert.equal((await appendDocumentStorage(storage,{...input,revision:1,pages:['Changed','Added','Next'],sources:[{name:'C.pdf',start:3,count:1}]},new Uint8Array([9]))).status,409);
 const big={owner:'owner',revision:1,pages:['Original','Added','x'.repeat(30000)],sources:[{name:'C.pdf',start:3,count:1}]};assert.equal((await appendDocumentStorage(storage,big,new Uint8Array([3]))).status,201);assert.equal(db.get('document').textParts,2);assert.equal(db.get('document').originalPageCount,3);const next={owner:'owner',revision:2,pages:[...big.pages,'Next'],sources:[{name:'D.pdf',start:4,count:1}]};assert.equal((await appendDocumentStorage(storage,next,new Uint8Array([4]))).status,201);assert.equal(db.get('document').originalPageCount,4);console.log('PASS PDF+text append order, all-or-nothing preparation, legacy mismatch, ownership, stale revision, source preservation, chunked text updates');
+
+// Large Japanese text must remain readable even when UTF-8 storage exceeds a single value.
+const bodyLength=300_000;
+const files=13;
+const tail=Array.from({length:files},(_,index)=>({name:'追加'+index+'.pdf',start:5+index,count:1}));
+const expanded=[...next.pages,...Array(files).fill('')];
+expanded[4]='学'.repeat(bodyLength-next.pages.join('').length);
+const tooMuch={owner:'owner',revision:3,pages:[...expanded,''],sources:[...tail,{name:'余分.pdf',start:18,count:1}]};
+assert.equal((await appendDocumentStorage(storage,tooMuch,new Uint8Array([5]))).status,413);
+assert.equal(db.get('document').revision,3);
+const accepted={owner:'owner',revision:3,pages:expanded,sources:tail};
+assert.equal((await appendDocumentStorage(storage,accepted,new Uint8Array([5]))).status,201);
+assert.equal(db.get('document').materials.length,16);
+assert.equal(db.get('document').pdfByteLength,1);
+assert.equal(JSON.parse(Array.from({length:db.get('document').textParts},(_,index)=>db.get('document-text:'+index)).join('')).join('').length,300_000);
+console.log('PASS at 16 added files and 300,000 characters');

@@ -1,4 +1,5 @@
-export function documentFileOrder(input, list, status, {limit=9,onChange=()=>{}}={}) {
+import {DOCUMENT_FILE_LIMIT} from './document-limits.js';
+export function documentFileOrder(input, list, status, {limit=DOCUMENT_FILE_LIMIT,onChange=()=>{}}={}) {
   const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
   const animations=new WeakMap();
   const dialog=list.closest('dialog');

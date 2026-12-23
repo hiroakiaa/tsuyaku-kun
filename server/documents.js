@@ -1,3 +1,5 @@
+import {DOCUMENT_APPEND_LIMIT,DOCUMENT_FILE_LIMIT,DOCUMENT_FILE_MB,DOCUMENT_FILE_BYTES as MAX_PDF,DOCUMENT_PDF_PAGES as MAX_PAGES,DOCUMENT_PDF_TEXT as MAX_TEXT,DOCUMENT_BUNDLE_BYTES,DOCUMENT_BUNDLE_PAGES,DOCUMENT_BUNDLE_TEXT} from '../web/document-limits.js';
+import {INLINE_TEXT_LIMIT,PDF_CHUNK,storedDocumentPages,writeDocumentContent} from './document-content.js';
 import {answerQuestionVariants} from './document-answer-question.js';
 import {lookupSchoolPolicy} from './document-school-policy.js';
 import {DOCUMENT_ANALYSIS_VERSION, prepareDocumentTopics, topicPassages} from './document-analysis.js';
@@ -23,11 +25,6 @@ function translationContextKey(parts,pages){const terms=definedDocumentTerms(pag
 const pendingPageTranslations=new Map();
 const answerLanguages = new Map(mergeLanguages([{code:'ja-easy',labelEn:'Plain Japanese'}]).map(language=>[language.code,language.labelEn]));
 
-const MAX_PDF = 5_000_000;
-const MAX_PAGES = 40;
-const MAX_TEXT = 22_000;
-const MAX_EXCEL_TEXT = 150_000;
-const CHUNK = 64_000;
 const LEGACY_RETENTION_MS = 30 * 86400000;
 const noAnswer = 'この資料では答えを確認できません。学校に聞いてください。';
 const reply = (data,status=200) => Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
@@ -184,7 +181,7 @@ function selectPassages(pages, question, index) {
 }
 
 function validatedFileRanges(files,pageCount,firstPage=1) {
-  if (!Array.isArray(files) || !files.length || files.length>17) return null;
+  if (!Array.isArray(files) || !files.length || files.length>DOCUMENT_FILE_LIMIT+DOCUMENT_APPEND_LIMIT) return null;
   const ranges=[];
   let next=firstPage;
   for (const file of files) {
@@ -213,7 +210,7 @@ function validatedToc(result,pages) {
 
 async function retrievalPassages(env,pages,question,index,target,onSemantic) {
   const lexical = selectPassages(pages,question,index);
-  if (!env.AI || !index.length || pages.join('').length<=4200 || pages.join('').length>MAX_TEXT) return lexical;
+  if (!env.AI || !index.length || pages.join('').length<=4200 || pages.join('').length>INLINE_TEXT_LIMIT) return lexical;
   const chunks = index.map(([page,start,end])=>({page:page+1,text:pages[page].slice(start,end)}));
   try {
     const model = '@cf/baai/bge-m3';
@@ -942,6 +939,28 @@ async function readDeletePassword(request,maxBytes=24) {
     .replace(/[０-９]/gu,digit=>String(digit.charCodeAt(0)-0xff10));
 }
 
+async function readDocumentUpload(request,limit,message) {
+  if (!request.body) return fail('資料を選んでください。');
+  if (Number(request.headers.get('Content-Length'))>limit) return fail(message,413);
+  let size=0;
+  let oversized=false;
+  const stream=request.body.pipeThrough(new TransformStream({
+    transform(chunk,controller) {
+      size+=chunk.byteLength;
+      if (size<=limit) controller.enqueue(chunk);
+      else {
+        oversized=true;
+        controller.error(new Error('Document upload size exceeded'));
+      }
+    },
+  }));
+  try {
+    return await new Response(stream,{headers:{'Content-Type':request.headers.get('Content-Type')||''}}).formData();
+  } catch {
+    return oversized ? fail(message,413) : fail('資料ファイルを読み込めませんでした。');
+  }
+}
+
 async function readMaterial(env,file,form,ext) {
     let pages;
     if (['png','jpeg','jpg','webp'].includes(ext)) {
@@ -997,24 +1016,12 @@ export async function documents(request,env,auth,photoCatalog=documentPhotoCatal
     })));
   }
   if (pathname === '/documents' && request.method === 'POST') {
-    const reader = request.body?.getReader();
-    if (!reader) return fail('PDFを選んでください。');
-    const chunks = [];
-    let size = 0;
-    try {
-      for (;;) {
-        const {done,value} = await reader.read();
-        if (done) break;
-        size += value.byteLength;
-        if (size > 26_000_000) { await reader.cancel(); return fail('PDFは5 MBまでです。',413); }
-        chunks.push(value);
-      }
-    } finally { reader.releaseLock(); }
-    const form = await new Response(new Blob(chunks),{headers:{'Content-Type':request.headers.get('Content-Type')||''}}).formData();
+    const form = await readDocumentUpload(request,52_000_000,'統合資料が大きすぎます。');
+    if (form instanceof Response) return form;
     const pdf = form.get('pdf');
     const title = String(form.get('title')||'').trim();
     const converted=form.get('converted')==='1';
-    if (!(pdf instanceof File) || !pdf.size || pdf.size > (converted ? 20_000_000 : MAX_PDF) || !title || title.length > 100) return fail('資料とタイトルを確認してください。');
+    if (!(pdf instanceof File) || !pdf.size || pdf.size > (converted ? DOCUMENT_BUNDLE_BYTES : MAX_PDF) || !title || title.length > 100) return fail('資料とタイトルを確認してください。');
     const ext = pdf.name.split('.').pop().toLowerCase();
     if (ext==='pdf' && !(await pdf.slice(0,5).text()).startsWith('%PDF-')) return fail('PDFを確認してください。');
     const ocr = converted && form.get('ocrImage');
@@ -1022,20 +1029,20 @@ export async function documents(request,env,auth,photoCatalog=documentPhotoCatal
     const pages = await (ocr ? (['png','jpeg','jpg','webp'].includes(ocrType)
       ? readMaterial(env,ocr,form,ocrType) : fail('画像形式を確認してください。')) : readMaterial(env,pdf,form,ext));
     if (pages instanceof Response) return pages;
-    if (!Array.isArray(pages) || pages.length>(converted ? 160 : MAX_PAGES) || pages.some(page=>typeof page!=='string') ||
-        pages.join('').length>((converted || ext==='xlsx') ? MAX_EXCEL_TEXT : MAX_TEXT) || !pages.some(page=>page.trim().length>=5)) return fail('資料の文字を読み取れませんでした。');
+    if (!Array.isArray(pages) || pages.length>(converted ? DOCUMENT_BUNDLE_PAGES : MAX_PAGES) || pages.some(page=>typeof page!=='string') ||
+        pages.join('').length>((converted || ext==='xlsx') ? DOCUMENT_BUNDLE_TEXT : MAX_TEXT) || !pages.some(page=>page.trim().length>=5)) return fail('資料の文字を読み取れませんでした。');
     const sourceName=form.get('sourceName');
     let boundFiles;
     const bindingCover=form.get('bindingCover')==='1';
     if (bindingCover && (!form.has('boundFiles') || pages[0]!=='')) return fail('目次ページを確認してください。');
     if (form.has('boundFiles')) {
       try { boundFiles=JSON.parse(form.get('boundFiles')); } catch { return fail('資料ごとのページ情報を確認してください。'); }
-      if (!converted || ext!=='pdf' || !Array.isArray(boundFiles) || boundFiles.length<2 || boundFiles.length>9 ||
+      if (!converted || ext!=='pdf' || !Array.isArray(boundFiles) || boundFiles.length<2 || boundFiles.length>DOCUMENT_FILE_LIMIT ||
           !(boundFiles=validatedFileRanges(boundFiles,pages.length,bindingCover ? 2 : 1))) return fail('資料ごとのページ情報を確認してください。');
     } else if (sourceName) {
       boundFiles=validatedFileRanges([{name:sourceName,start:1,count:pages.length}],pages.length) ?? undefined;
     }
-    const largeExcel = (converted || ext==='xlsx') && pages.join('').length>MAX_TEXT;
+    const usePageIndex = pages.join('').length<=INLINE_TEXT_LIMIT;
     // Persist first: shared overview generation must not block reading/questions.
     const items=[],toc=[];
     const id = crypto.randomUUID();
@@ -1043,7 +1050,7 @@ export async function documents(request,env,auth,photoCatalog=documentPhotoCatal
     const target = env.ROOMS.get(env.ROOMS.idFromName('document:'+id));
     const data = new FormData();
     data.set('pdf',pdf);
-    data.set('record',JSON.stringify({title,pages,boundFiles,bindingCover:bindingCover || undefined,readingQuality:validatedReadingQuality(form.get('readingQuality'),pages.length),items,toc,index:largeExcel ? undefined : searchIndex(pages),owner:auth.uid,createdAt,sourceType:ext,convertedWorksheet:converted && form.get('convertedWorksheet')==='1',visibility:form.get('visibility')==='shared'?'shared':'device'}));
+    data.set('record',JSON.stringify({title,pages,boundFiles,bindingCover:bindingCover || undefined,readingQuality:validatedReadingQuality(form.get('readingQuality'),pages.length),items,toc,index:usePageIndex ? searchIndex(pages) : undefined,owner:auth.uid,createdAt,sourceType:ext,convertedWorksheet:converted && form.get('convertedWorksheet')==='1',visibility:form.get('visibility')==='shared'?'shared':'device'}));
     const saved = await target.fetch('https://room/document/init',{method:'POST',body:data});
     if (!saved.ok) return fail('資料を保存できませんでした。',502);
     if (form.get('visibility')==='shared') {
@@ -1073,31 +1080,18 @@ export async function documents(request,env,auth,photoCatalog=documentPhotoCatal
   }
   if(action==='append'&&request.method==='POST'){
     const owner=await target.fetch('https://room/document/owner',{method:'POST',body:auth.uid});if(!owner.ok)return owner;
-    if(!request.body)return fail('追加資料を選んでください。');const reader=request.body.getReader(),chunks=[];let size=0;try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>22000000){await reader.cancel();return fail('統合資料が大きすぎます。',413);}chunks.push(value);}}finally{reader.releaseLock();}
-    const form=await new Response(new Blob(chunks),{headers:{'Content-Type':request.headers.get('Content-Type')||''}}).formData(),pdf=form.get('pdf');if(!(pdf instanceof File)||!pdf.size||pdf.size>20000000||await pdf.slice(0,5).text()!=='%PDF-')return fail('統合PDFを確認してください。',400);
-    let pages,sources;try{pages=JSON.parse(form.get('pages'));sources=JSON.parse(form.get('sources'));}catch{return fail('追加資料を確認してください。',400);}if(!Array.isArray(pages)||pages.length>160||pages.some(p=>typeof p!=='string')||pages.join('').length>150000)return fail('統合資料の上限を確認してください。',413);
+    const form=await readDocumentUpload(request,44_000_000,'統合資料が大きすぎます。');
+    if (form instanceof Response) return form;
+    const pdf=form.get('pdf');
+    if (!(pdf instanceof File) || !pdf.size || pdf.size>DOCUMENT_BUNDLE_BYTES || await pdf.slice(0,5).text()!=='%PDF-') return fail('統合PDFを確認してください。');
+    let pages,sources;try{pages=JSON.parse(form.get('pages'));sources=JSON.parse(form.get('sources'));}catch{return fail('追加資料を確認してください。',400);}if(!Array.isArray(pages)||pages.length>DOCUMENT_BUNDLE_PAGES||pages.some(p=>typeof p!=='string')||pages.join('').length>DOCUMENT_BUNDLE_TEXT)return fail('統合資料の上限を確認してください。',413);
     const data=new FormData();data.set('pdf',pdf);data.set('record',JSON.stringify({owner:auth.uid,revision:Number(form.get('revision')),pages,sources,readingQuality:validatedReadingQuality(form.get('readingQuality'),pages.length)}));const result=await target.fetch('https://room/document/append',{method:'POST',body:data});if(result.ok)queueSummary(env,target);return result;
   }
   if (action==='replace' && request.method==='POST') {
     const owner = await target.fetch('https://room/document/owner',{method:'POST',body:auth.uid});
     if (!owner.ok) return owner;
-    const reader = request.body?.getReader();
-    if (!reader) return fail('PDFを選んでください。');
-    const chunks = [];
-    let size = 0;
-    try {
-      for (;;) {
-        const {done,value} = await reader.read();
-        if (done) break;
-        size += value.byteLength;
-        if (size>MAX_PDF+100_000) {
-          await reader.cancel();
-          return fail('PDFは5 MBまでです。',413);
-        }
-        chunks.push(value);
-      }
-    } finally { reader.releaseLock(); }
-    const form = await new Response(new Blob(chunks),{headers:{'Content-Type':request.headers.get('Content-Type')||''}}).formData();
+    const form = await readDocumentUpload(request,MAX_PDF+400_000,'PDFは'+DOCUMENT_FILE_MB+' MBまでです。');
+    if (form instanceof Response) return form;
     const pdf = form.get('pdf');
     if (!(pdf instanceof File) || pdf.size>MAX_PDF || await pdf.slice(0,5).text()!=='%PDF-') return fail('PDFを確認してください。');
     const pages = await readMaterial(env,pdf,form,'pdf');
@@ -1157,21 +1151,21 @@ export async function documents(request,env,auth,photoCatalog=documentPhotoCatal
         const {done,value} = await reader.read();
         if (done) break;
         size += value.length;
-        if (size>MAX_PDF+150000) {
+        if (size>MAX_PDF+400_000) {
           await reader.cancel();
-          return fail('追加資料は5 MBまでです。',413);
+          return fail('追加資料は'+DOCUMENT_FILE_MB+' MBまでです。',413);
         }
         chunks.push(value);
       }
     } finally { reader.releaseLock(); }
     const form = await new Response(new Blob(chunks),{headers:{'Content-Type':request.headers.get('Content-Type')}}).formData();
     const file = form.get('file');
-    if (!(file instanceof File) || !file.size || file.size>MAX_PDF) return fail('5 MB以内の追加資料を選んでください。');
+    if (!(file instanceof File) || !file.size || file.size>MAX_PDF) return fail(DOCUMENT_FILE_MB+' MB以内の追加資料を選んでください。');
     const ext = file.name.split('.').pop().toLowerCase();
     const pages = await readMaterial(env,file,form,ext);
     if (pages instanceof Response) return pages;
     if (!Array.isArray(pages) || pages.length>MAX_PAGES || pages.some(page=>typeof page!=='string') ||
-        pages.join('').length>MAX_TEXT || !pages.some(page=>page.trim())) return fail('追加資料は文字のある40ページ・22,000文字以内のファイルを選んでください。');
+        pages.join('').length>MAX_TEXT || !pages.some(page=>page.trim())) return fail('追加資料は文字のある'+MAX_PAGES+'ページ・'+MAX_TEXT.toLocaleString('ja-JP')+'文字以内のファイルを選んでください。');
     const unit = ext==='pdf' ? 'ページ' : ext==='xlsx' ? 'シート' : ext==='docx' ? '文書' : '画像';
     const saved=await target.fetch('https://room/document/material',{method:'POST',body:JSON.stringify({owner:auth.uid,name:file.name.slice(0,150),unit,pages,readingQuality:validatedReadingQuality(form.get('readingQuality'),pages.length)})});
     if (saved.ok) queueSummary(env,target);
@@ -1733,18 +1727,7 @@ export async function documentStorage(request,storage,env) {
   if (path==='/document/init' && request.method==='POST') {
     const form = await request.formData();
     const record = JSON.parse(form.get('record'));
-    const pdf = new Uint8Array(await form.get('pdf').arrayBuffer());
-    await storage.transaction(async tx=>{
-      const values = {document:record};
-      if (record.pages.join('').length>MAX_TEXT) {
-        const serialized = JSON.stringify(record.pages);
-        const {pages,...metadata} = record;
-        values.document = {...metadata,pageCount:pages.length,textParts:Math.ceil(serialized.length/20_000)};
-        for (let i=0;i<values.document.textParts;i++) values['document-text:'+i]=serialized.slice(i*20_000,(i+1)*20_000);
-      }
-      for (let offset=0;offset<pdf.length;offset+=CHUNK) values['pdf:'+offset]=pdf.slice(offset,offset+CHUNK);
-      for (const entries of Array.from({length:Math.ceil(Object.keys(values).length/100)},(_,i)=>Object.entries(values).slice(i*100,i*100+100))) await tx.put(Object.fromEntries(entries));
-    });
+    await storage.transaction(tx=>writeDocumentContent(tx,record,null,form.get('pdf')));
     return reply({ok:true},201);
   }
   const record = await storage.get('document');
@@ -1935,35 +1918,33 @@ export async function documentStorage(request,storage,env) {
     });
     return reply({ok:true});
   }
-  if(path==='/document/append'&&request.method==='POST'){const form=await request.formData();return appendDocumentStorage(storage,JSON.parse(form.get('record')),new Uint8Array(await form.get('pdf').arrayBuffer()));}
+  if(path==='/document/append'&&request.method==='POST'){const form=await request.formData();return appendDocumentStorage(storage,JSON.parse(form.get('record')),form.get('pdf'));}
   if (path==='/document/replace' && request.method==='POST') {
-    if (record.textParts) return fail('本文が大きい資料の差し替えは新規作成から行ってください。',409);
     const form = await request.formData();
     const input = JSON.parse(form.get('record'));
-    const pdf = new Uint8Array(await form.get('pdf').arrayBuffer());
+    const pdf = form.get('pdf');
     return storage.transaction(async tx=>{
       const current = await tx.get('document');
       if (!current) return fail('資料の共有が終了しました。',404);
       if (current.owner!==input.owner) return fail('作成者だけが資料を差し替えられます。',403);
-      const oldCount = current.originalPageCount ?? current.pages.length;
-      const shift = input.pages.length-oldCount;
-      const pages = [...input.pages,...current.pages.slice(oldCount)];
-      if (pages.join('').length>MAX_TEXT || new TextEncoder().encode(JSON.stringify(pages)).length>95_000) {
-        return fail('差し替え後の資料が本文の上限を超えています。',413);
+      const oldPages=await storedDocumentPages(tx,current);
+      const oldCount=current.originalPageCount ?? oldPages.length;
+      const shift=input.pages.length-oldCount;
+      const pages=[...input.pages,...oldPages.slice(oldCount)];
+      if (pages.join('').length>MAX_TEXT) return fail('差し替え後の資料が本文の上限を超えています。',413);
+      const materials=(current.materials ?? []).map(material=>({...material,start:material.start+shift}));
+      const oldPdfLength=current.pdfByteLength;
+      let samePdf=Boolean(current.boundFiles) && shift===0 && (oldPdfLength===undefined || oldPdfLength===pdf.size);
+      for (let offset=0;samePdf && offset<pdf.size;offset+=PDF_CHUNK) {
+        const expected=await tx.get('pdf:'+offset);
+        const bytes=new Uint8Array(await pdf.slice(offset,offset+PDF_CHUNK).arrayBuffer());
+        samePdf=expected?.length===bytes.length && expected.every((byte,index)=>byte===bytes[index]);
       }
-      const materials = (current.materials ?? []).map(material=>({...material,start:material.start+shift}));
-      const previous = await tx.list({prefix:'pdf:'});
-      // A re-analysis of the same file keeps its binding information.
-      let samePdf=Boolean(current.boundFiles) && shift===0 && previous.size===Math.ceil(pdf.length/CHUNK);
-      for (let offset=0;samePdf && offset<pdf.length;offset+=CHUNK) {
-        const bytes=previous.get('pdf:'+offset);
-        samePdf=bytes?.length===Math.min(CHUNK,pdf.length-offset) && bytes.every((byte,index)=>byte===pdf[offset+index]);
+      if (samePdf && oldPdfLength===undefined && pdf.size%PDF_CHUNK===0) {
+        samePdf=!await tx.get('pdf:'+pdf.size);
       }
-      const values = {document:{...current,boundFiles:samePdf ? current.boundFiles : undefined,bindingCover:samePdf && current.bindingCover || undefined,pages,readingQuality:mergeReadingQuality(current.readingQuality,input.readingQuality,{start:1,replaceCount:oldCount,newCount:input.pages.length}),materials,index:searchIndex(pages),items:input.items,toc:input.toc,sourceType:'pdf',convertedWorksheet:false,originalPageCount:input.pages.length,revision:(current.revision ?? 0)+1}};
-      for (let offset=0;offset<pdf.length;offset+=CHUNK) values['pdf:'+offset]=pdf.slice(offset,offset+CHUNK);
-      const obsolete = [...previous.keys()].filter(key=>!(key in values));
-      if (obsolete.length) await tx.delete(obsolete);
-      await tx.put(values);
+      const updated={...current,boundFiles:samePdf ? current.boundFiles : undefined,bindingCover:samePdf && current.bindingCover || undefined,pages,readingQuality:mergeReadingQuality(current.readingQuality,input.readingQuality,{start:1,replaceCount:oldCount,newCount:input.pages.length}),materials,index:pages.join('').length<=INLINE_TEXT_LIMIT ? searchIndex(pages) : undefined,items:input.items,toc:input.toc,sourceType:'pdf',convertedWorksheet:false,originalPageCount:input.pages.length,revision:(current.revision ?? 0)+1};
+      await writeDocumentContent(tx,updated,current,samePdf ? undefined : pdf);
       return reply({ok:true});
     });
   }
@@ -2018,19 +1999,19 @@ export async function documentStorage(request,storage,env) {
   }
   if (path==='/document/owner') return record.owner===await request.text() ? reply({ok:true}) : fail('作成者だけが資料を追加できます。',403);
   if (path==='/document/material' && request.method==='POST') {
-    if (record.textParts) return fail('本文が大きい資料には資料を追加できません。別の資料として登録してください。',413);
     const input = await request.json();
     return storage.transaction(async tx=>{
       const current = await tx.get('document');
       if (!current) return fail('資料の共有が終了しました。',404);
       if (current.owner!==input.owner) return fail('作成者だけが資料を追加できます。',403);
       const materials = current.materials ?? [];
-      const pages = [...current.pages,...input.pages];
-      if (materials.length>=8 || pages.join('').length>MAX_TEXT || new TextEncoder().encode(JSON.stringify(pages)).length>95_000) {
-        return fail('追加資料は8件まで、本文は元のPDFと合わせて22,000文字までです。',413);
+      const oldPages=await storedDocumentPages(tx,current);
+      const pages = [...oldPages,...input.pages];
+      if (materials.length>=DOCUMENT_APPEND_LIMIT || pages.length>DOCUMENT_BUNDLE_PAGES || pages.join('').length>MAX_TEXT) {
+        return fail('追加資料は'+DOCUMENT_APPEND_LIMIT+'件まで、本文は元のPDFと合わせて'+MAX_TEXT.toLocaleString('ja-JP')+'文字までです。',413);
       }
-      const material = {name:input.name,unit:input.unit,start:current.pages.length+1,count:input.pages.length};
-      await tx.put('document',{...current,originalPageCount:current.originalPageCount ?? current.pages.length,pages,readingQuality:mergeReadingQuality(current.readingQuality,input.readingQuality,{start:current.pages.length+1,newCount:input.pages.length}),index:searchIndex(pages),materials:[...materials,material],revision:(current.revision ?? 0)+1});
+      const material = {name:input.name,unit:input.unit,start:oldPages.length+1,count:input.pages.length};
+      await writeDocumentContent(tx,{...current,originalPageCount:current.originalPageCount ?? oldPages.length,pages,readingQuality:mergeReadingQuality(current.readingQuality,input.readingQuality,{start:oldPages.length+1,newCount:input.pages.length}),index:pages.join('').length<=INLINE_TEXT_LIMIT ? searchIndex(pages) : undefined,materials:[...materials,material],revision:(current.revision ?? 0)+1},current);
       return reply(material,201);
     });
   }

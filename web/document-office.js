@@ -1,3 +1,4 @@
+import {DOCUMENT_PDF_PAGES,DOCUMENT_BUNDLE_TEXT} from './document-limits.js';
 async function entries(file) {
   const bytes = await file.arrayBuffer();
   const view = new DataView(bytes);
@@ -17,7 +18,7 @@ async function entries(file) {
     const entry=files.get(name);
     if(entry===undefined) return null;
     const size=view.getUint32(entry+24,true);
-    if(size>2_000_000) throw Error('Officeファイルの内容が大きすぎます。');
+    if(size>4_000_000) throw Error('Officeファイルの内容が大きすぎます。');
     const local=view.getUint32(entry+42,true);
     const start=local+30+view.getUint16(local+26,true)+view.getUint16(local+28,true);
     const data=bytes.slice(start,start+view.getUint32(entry+20,true));
@@ -35,7 +36,7 @@ async function entries(file) {
           const {done,value}=await reader.read();
           if(done) break;
           count+=value.length;
-          if(count>2_000_000) throw Error('Officeファイルの内容が大きすぎます。');
+          if(count>4_000_000) throw Error('Officeファイルの内容が大きすぎます。');
           text+=decoder.decode(value,{stream:true});
         }
         text+=decoder.decode();
@@ -84,13 +85,15 @@ export async function officePages(file,{includeMerges=false}={}){
   const book=await zip.read('xl/workbook.xml');
   const relationships=tags(await zip.read('xl/_rels/workbook.xml.rels'),'Relationship');
   const sheets=tags(book,'sheet');
-  if(sheets.length>40) throw Error('Excelは40シートまでです。');
-  const pages=await Promise.all(sheets.map(async sheet=>{
+  if(sheets.length>DOCUMENT_PDF_PAGES) throw Error('Excelは'+DOCUMENT_PDF_PAGES+'シートまでです。');
+  const pages=[];
+  let total=0;
+  for (const sheet of sheets) {
     const id=sheet.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id');
     const target=relationships.find(rel=>rel.getAttribute('Id')===id)?.getAttribute('Target');
-    if(!target) return '';
+    if(!target) { pages.push(''); continue; }
     const path=new URL(target,'https://office.invalid/xl/').pathname.slice(1);
-    if(!path.startsWith('xl/worksheets/')) return '';
+    if(!path.startsWith('xl/worksheets/')) { pages.push(''); continue; }
     const xml=await zip.read(path);
     const merges=tags(xml,'mergeCell').map(cell=>cell.getAttribute('ref')).filter(Boolean);
     const text=sheet.getAttribute('name')+'\n'+tags(xml,'row').map(row=>tags(row,'c').map(cell=>{
@@ -99,10 +102,9 @@ export async function officePages(file,{includeMerges=false}={}){
       const content=type==='s' ? shared[Number(value)] ?? '' : type==='inlineStr' ? strings(cell) : value ?? '';
       return content.trim() ? cell.getAttribute('r')+' '+content.trim().replace(/\s*[\r\n]+\s*/g,' ') : '';
     }).filter(Boolean).join(' | ')).filter(Boolean).join('\n');
-    return includeMerges ? {text,merges} : text;
-  }));
-  if(pages.reduce((total,page)=>total+(page?.text ?? page).length,0)>150_000) {
-    throw Error('Excelの本文が150,000文字を超えています。必要なシートや行だけを別のExcelに保存して登録してください。');
+    total+=text.length;
+    if (total>DOCUMENT_BUNDLE_TEXT) throw Error('Excelの本文が'+DOCUMENT_BUNDLE_TEXT.toLocaleString('ja-JP')+'文字を超えています。必要なシートや行だけを別のExcelに保存して登録してください。');
+    pages.push(includeMerges ? {text,merges} : text);
   }
   return pages;
 }
