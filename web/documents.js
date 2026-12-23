@@ -3,7 +3,7 @@ import {processDocumentFiles,processDocumentChat} from './document-file-batch.js
 import {documentFileOrder} from './document-file-order.js';
 import {nextDocumentTranslation} from './document-translation-queue.js';
 import {preventCompositionSubmit,documentFilename} from './document-interaction.js';
-const DOCUMENT_RELEASE='310';
+const DOCUMENT_RELEASE='311';
 import {numericText} from './document-values.js?v=1';
 import {unreadablePages} from './document-reading-quality.js?v=2';
 import {installDocumentFirstHelp} from './document-first-help.js?v=1';
@@ -2369,62 +2369,99 @@ try {
       if (host?.open) host.close();
       else window.parent.postMessage({type:'document-library-close'},location.origin);
     };
-    for (const [active,inactive] of [['library-device','library-shared'],['library-shared','library-device']]) {
-      $('#'+active).onclick=()=>{
-        $('#'+active).setAttribute('aria-pressed','true');
-        $('#'+inactive).setAttribute('aria-pressed','false');
-        $('#'+active+'-panel').hidden=false;
-        $('#'+inactive+'-panel').hidden=true;
-      };
+
+    const sharedButton=$('#library-shared'), deviceButton=$('#library-device');
+    const allButton=$('#library-all'), viewedButton=$('#library-viewed');
+    const sharedPanel=$('#library-shared-panel'), sharedStatus=$('#shared-status');
+    const sharedList=$('#shared-list');
+    let sharedEntries,sharedLoading,sharedError='';
+    let lastSharedRequest=0;
+
+    function selectLibrary(shared) {
+      sharedButton.setAttribute('aria-pressed',String(shared));
+      deviceButton.setAttribute('aria-pressed',String(!shared));
+      sharedPanel.hidden=!shared;
+      $('#library-device-panel').hidden=shared;
     }
-    for (const [active,inactive] of [['library-all','library-viewed'],['library-viewed','library-all']]) {
-      $('#'+active).addEventListener('click',()=>{
-        $('#'+active).setAttribute('aria-pressed','true');
-        $('#'+inactive).setAttribute('aria-pressed','false');
+
+    for (const [active,inactive] of [[allButton,viewedButton],[viewedButton,allButton]]) {
+      active.addEventListener('click',()=>{
+        active.setAttribute('aria-pressed','true');
+        inactive.setAttribute('aria-pressed','false');
       });
     }
+
+    function renderShared() {
+      if (!sharedEntries) {
+        sharedStatus.textContent=sharedError || '共通の資料を読み込んでいます…';
+        return;
+      }
+      const matches=filterLibrary(sharedEntries);
+      sharedList.replaceChildren();
+      sharedStatus.textContent=sharedError || (matches.length ? '' : sharedEntries.length ? emptyLibraryMessage() : '公開されている資料はありません。');
+      for (const entry of matches) {
+        const card=append(sharedList,'li','','library-card');
+        const icon=append(card,'span','','library-icon');
+        icon.append(localIcon('book-open'));
+        const body=append(card,'div','','library-card-body');
+        const link=append(body,'a',entry.title);
+        link.href='?id='+encodeURIComponent(entry.id)+'&v='+DOCUMENT_RELEASE;
+      }
+    }
+
+    function loadShared() {
+      if (sharedLoading) return sharedLoading;
+      lastSharedRequest=Date.now();
+      if (!sharedEntries) sharedStatus.textContent='共通の資料を読み込んでいます…';
+      sharedLoading=request('/documents/library').then(entries=>{
+        sharedEntries=entries;
+        sharedError='';
+        renderShared();
+      }).catch(error=>{
+        sharedError=error.message;
+        if (!sharedEntries) sharedStatus.textContent=sharedError;
+        else renderShared();
+      }).finally(()=>{sharedLoading=undefined;});
+      return sharedLoading;
+    }
+
+    deviceButton.onclick=()=>selectLibrary(false);
+    sharedButton.onclick=()=>{
+      selectLibrary(true);
+      // Start from the shared collection, rather than a filter from this browser's local list.
+      if (!$('#library-search-panel').hidden) searchToggle.click();
+      allButton.click();
+      void loadShared();
+    };
+
     let libraryView={};
     try { libraryView=JSON.parse(sessionStorage.getItem('tsuyaku-library-view') || '{}'); } catch {}
-    if (libraryView.shared) $('#library-shared').click();
-    if (libraryView.viewed) $('#library-viewed').click();
-    if (libraryView.search) { searchToggle.click(); search.value=libraryView.search; search.blur(); }
+    selectLibrary(Boolean(libraryView.shared));
+    if (!libraryView.shared) {
+      if (libraryView.viewed) viewedButton.click();
+      if (libraryView.search) { searchToggle.click(); search.value=libraryView.search; search.blur(); }
+    }
     documentLibrary();
-    const rememberLibrary=()=>{
+    for (const element of [allButton,viewedButton]) element.addEventListener('click',renderShared);
+    search.addEventListener('input',renderShared);
+
+    const refreshVisibleLibrary=()=>{
+      if (!sharedPanel.hidden && document.visibilityState==='visible' && Date.now()-lastSharedRequest>3000) void loadShared();
+    };
+    window.addEventListener('focus',refreshVisibleLibrary);
+    document.addEventListener('visibilitychange',refreshVisibleLibrary);
+    window.addEventListener('pagehide',()=>{
       try {
         sessionStorage.setItem('tsuyaku-library-view',JSON.stringify({
-          shared:!$('#library-shared-panel').hidden,
-          viewed:$('#library-viewed').getAttribute('aria-pressed')==='true',
+          shared:!sharedPanel.hidden,
+          viewed:viewedButton.getAttribute('aria-pressed')==='true',
           search:search.value,
           scroll:window.scrollY,
         }));
       } catch {}
-    };
-    window.addEventListener('pagehide',rememberLibrary,{once:true});
-    try {
-      const entries = await request('/documents/library');
-      $('#shared-status').textContent = entries.length ? '' : '公開されている資料はありません。';
-      const renderShared = () => {
-        const list = $('#shared-list');
-        list.replaceChildren();
-        const matches = filterLibrary(entries);
-        $('#shared-status').textContent = matches.length ? '' : entries.length ? emptyLibraryMessage() : '公開されている資料はありません。';
-        for (const entry of matches) {
-        const card = append(list,'li','','library-card');
-        const icon = append(card,'span','','library-icon');
-        icon.append(localIcon('book-open'));
-        const body = append(card,'div','','library-card-body');
-        const link = append(body,'a',entry.title);
-        link.href = '?id='+encodeURIComponent(entry.id)+'&v='+DOCUMENT_RELEASE;
-        }
-      };
-      $('#library-search').addEventListener('input',renderShared);
-      $('#library-all').addEventListener('click',renderShared);
-      $('#library-viewed').addEventListener('click',renderShared);
-      renderShared();
-      window.scrollTo(0,libraryView.scroll || 0);
-    } catch (error) {
-      $('#shared-status').textContent = error.message;
-    }
+    },{once:true});
+    await loadShared();
+    window.scrollTo(0,libraryView.scroll || 0);
   }
   else if (!id) teacher();
   else await reader();

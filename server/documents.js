@@ -948,7 +948,7 @@ export async function documents(request,env,auth,photoCatalog=documentPhotoCatal
     const visible = await Promise.all(entries.map(async entry=>{
       if (!entry.expires || entry.expires>Date.now()) return entry;
       // Earlier deployments could delete a document while leaving its directory entry.
-      const room = env.ROOMS.get(env.ROOMS.idFromName(entry.id));
+      const room = env.ROOMS.get(env.ROOMS.idFromName('document:'+entry.id));
       const status = await room.fetch('https://room/document/library-status');
       return status.status===404 ? null : entry;
     }));

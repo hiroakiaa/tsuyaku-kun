@@ -457,6 +457,31 @@ for (const owner of ['another-user','author']) {
 }
 assert.equal(expiredStorage.size,0);
 console.log('PASS legacy document remains available after its alarm and can be removed by its creator');
+{
+  const current='10000000-0000-0000-0000-000000000000';
+  const legacy='20000000-0000-0000-0000-000000000000';
+  const removed='30000000-0000-0000-0000-000000000000';
+  const expired=Date.now()-86400000;
+  const checked=[];
+  const environment={ROOMS:{
+    idFromName:name=>name,
+    get:name=>({fetch:async url=>{
+      if (name==='__document_library__') return Response.json([
+        {id:current,title:'Recent',createdAt:expired},
+        {id:legacy,title:'Older shared material',expires:expired},
+        {id:removed,title:'Removed material',expires:expired},
+      ]);
+      assert.ok(url.endsWith('/library-status'));
+      checked.push(name);
+      return new Response(null,{status:name==='document:'+legacy?200:404});
+    }}),
+  }};
+  const result=await documents(new Request('https://test/documents/library'),environment,{uid:'distinct-viewer'});
+  assert.equal(result.status,200);
+  assert.deepEqual((await result.json()).map(({id})=>id),[current,legacy]);
+  assert.deepEqual(checked,['document:'+legacy,'document:'+removed]);
+}
+console.log('PASS shared library retains existing older documents and excludes removed entries');
 const yearlyAdmissionPages = [
   'R8入試表\nA1 校名 | J1 一般入試\nA2 青空高校 | J2 9科14以上',
   'R9入試表\nA1 校名 | J1 一般入試\nA2 青空高校 | J2 9科16以上',
