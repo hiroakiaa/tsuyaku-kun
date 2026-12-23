@@ -1,8 +1,9 @@
 import {answerCitations,citationOnPage,citationRanges} from './document-citation-state.js';
 import {processDocumentFiles,processDocumentChat} from './document-file-batch.js';
+import {documentFileOrder} from './document-file-order.js';
 import {nextDocumentTranslation} from './document-translation-queue.js';
 import {preventCompositionSubmit,documentFilename} from './document-interaction.js';
-const DOCUMENT_RELEASE='309';
+const DOCUMENT_RELEASE='310';
 import {numericText} from './document-values.js?v=1';
 import {unreadablePages} from './document-reading-quality.js?v=2';
 import {installDocumentFirstHelp} from './document-first-help.js?v=1';
@@ -276,12 +277,14 @@ function teacher() {
   const status = $('#upload-status');
   const estimate=$('#create-estimate');
   const fileInput = $('#upload [name="pdf"]');
+  const createButton=$('#upload .create-guide');
+  const fileOrder=documentFileOrder(fileInput,$('#upload-file-order'),$('#upload-file-order-status'));
   let preflight;
   function preparePdf(file) {
     return extract(file,document.createElement('span')).then(pages=>({pages}),error=>({error}));
   }
   fileInput.addEventListener('change', async () => {
-    if ($('#upload button').disabled) return;
+    if (createButton.disabled) return;
     const file = fileInput.files[0];
     preflight = undefined;
     status.textContent = '';
@@ -293,20 +296,21 @@ function teacher() {
     const {error} = await pending;
     if (preflight?.pending!==pending) return;
     if (error) preflight = undefined;
-    if (!$('#upload button').disabled) {
+    if (!createButton.disabled) {
       status.textContent = error?.message || 'PDFの文字を確認しました。';
     }
   });
   $('#upload').addEventListener('submit',async event=>{
     event.preventDefault();
     const button = event.submitter;
-    if ($('#upload button').disabled) return;
+    if (createButton.disabled) return;
     const baseData = new FormData(event.currentTarget);
-    const files = Array.from(fileInput.files);
+    const files = fileOrder.files();
     if (!files.length) return;
     if (baseData.get('visibility')==='shared' && !window.confirm('共通保管庫では誰でも閲覧できます。\n公開するファイル：\n'+files.map(file=>file.name).join('\n')+'\nこれらの資料を公開しますか？')) return;
     fileInput.disabled = true;
     button.disabled = true;
+    fileOrder.setDisabled(true);
     $('#result').hidden = true;
     button.setAttribute('aria-busy','true');
     button.querySelector('span').textContent = '作成中…';
@@ -359,7 +363,7 @@ function teacher() {
       let outcome;
       if(bundle){const chatId=await registerDocument(bundle.file,0);outcome={chatId,successes:[{file:bundle.file,value:chatId}],errors:[]};}
       else outcome=await processDocumentChat(files,registerDocument,(chatId,file)=>appendChatMaterial(chatId,file,status));
-      fileInput.value = ''; preflight = undefined;
+      fileInput.value = ''; fileOrder.reset(); preflight = undefined;
       status.textContent = outcome.successes.length+'件を登録しました。'+(outcome.errors.length ? ' 登録できなかった資料：'+outcome.errors.map(item=>item.file.name+'（'+item.error.message+'）').join('、')+'。再度選択してお試しください。' : ' 1つのチャットで質問できます。');
       if(!outcome.chatId) return;
       const createdId = outcome.chatId;
@@ -375,6 +379,7 @@ function teacher() {
       estimate.hidden = true;
       button.removeAttribute('aria-busy');
       fileInput.disabled = false;
+      fileOrder.setDisabled(false);
       button.querySelector('span').textContent = '作成する';
       button.disabled = false;
     }
@@ -1853,6 +1858,8 @@ async function reader() {
   const listMaterial = material=>append($('#materials'),'li',material.name);
   materials.forEach(listMaterial);
   const addForm = $('#add-material');
+  const addInput=addForm.elements.file;
+  const appendOrder=documentFileOrder(addInput,$('#append-file-order'),$('#append-file-order-status'));
   for (const button of document.querySelectorAll('.open-material')) {
     if (button.classList.contains('pdf-add')) button.prepend(localIcon('plus'));
     button.hidden = !doc.canRemove;
@@ -1863,11 +1870,11 @@ async function reader() {
     const button = event.submitter;
     const status = $('#material-status');
     if (button.disabled) return;
-    const input = addForm.elements.file;
-    const files = Array.from(input.files);
+    const files = appendOrder.files();
     if (!files.length) return;
-    input.disabled = true;
+    addInput.disabled = true;
     button.disabled = true;
+    appendOrder.setDisabled(true);
     status.textContent = '追加資料を読み込んでいます…';
     try {
       if(materials.length+files.length>8)throw Error('追加資料は合計8件までです。');
@@ -1880,7 +1887,7 @@ async function reader() {
       const data=new FormData();data.set('pdf',bundle.file);data.set('pages',JSON.stringify(bundle.pages));data.set('sources',JSON.stringify(bundle.sources));data.set('readingQuality',JSON.stringify(bundle.pages.readingQuality));data.set('revision',String(doc.revision??0));status.textContent='PDFと本文をまとめて保存しています…';
       const updated=await request(api+'/append',{method:'POST',body:data});try{const previous='document-qa-questions:'+id+(doc.revision?':'+doc.revision:''),next='document-qa-questions:'+id+':'+updated.revision;const saved=sessionStorage.getItem(previous);if(saved)sessionStorage.setItem(next,saved);const scroll=sessionStorage.getItem(previous+':scroll');if(scroll!==null)sessionStorage.setItem(next+':scroll',scroll);}catch{}readingPosition(id,{page:updated.start});addForm.reset();$('#material-dialog').close();location.reload();
     } catch(error) { status.textContent = error.message; }
-    finally { button.disabled = false; input.disabled = false; }
+    finally { button.disabled = false; addInput.disabled = false; appendOrder.setDisabled(false); }
   };
   const status = $('#answer-status');
   const remove = document.querySelector('#remove-guide');

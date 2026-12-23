@@ -730,3 +730,58 @@ dialog.panel{margin:auto;box-sizing:border-box;max-width:calc(100vw - 1.5rem);ma
 
 .answer-evidence{border-bottom:1px solid var(--line);padding-bottom:.65rem}
 .answer-item:has(.answer-evidence)+.answer-item{border-top:0;padding-top:.25rem}
+
+.file-order[hidden] { display: none; }
+.file-order > p.fine { margin: 0 0 .4rem; }
+.file-order ol {
+  position: relative;
+  display: grid;
+  gap: .35rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.file-order li {
+  display: grid;
+  position: relative;
+  grid-template-columns: 1.6rem minmax(0, 1fr) 2.75rem;
+  align-items: center;
+  gap: .55rem;
+  padding: .2rem .25rem .2rem .65rem;
+  min-height: 44px;
+  border: 1px solid var(--border, #ffffff30);
+  border-radius: .65rem;
+  background: var(--surface, #242426);
+}
+.file-order li[data-dragging] {
+  z-index: 1;
+  translate: 0 var(--file-drag-y, 0px);
+  border-color: var(--qa-accent, #d7e8b1);
+  box-shadow: 0 .35rem 1rem #0005;
+  pointer-events: none;
+}
+.file-order-number { font-variant-numeric: tabular-nums; text-align: center; opacity: .75; }
+.file-order-name { overflow-wrap: anywhere; font-size: .9rem; }
+.file-order .file-order-handle {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  inline-size: 44px;
+  block-size: 44px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.file-order-handle::before {
+  content: "⠿";
+  font: 1.3rem/1 system-ui, sans-serif;
+}
+.file-order li[data-dragging] .file-order-handle { cursor: grabbing; }
+.file-order-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

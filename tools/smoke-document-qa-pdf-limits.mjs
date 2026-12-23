@@ -24,10 +24,10 @@ try {
   });
   await input.setInputFiles({name:'41-pages.pdf',mimeType:'application/pdf',buffer:pdf});
   await status.filter({hasText:'40ページ以内のPDFを選んでください。'}).waitFor({timeout:60000});
-  await page.locator('#upload button').click();
+  await page.locator('#upload button.create-guide').click();
   await status.filter({hasText:'40ページ以内のPDFを選んでください。'}).waitFor({timeout:60000});
   await input.setInputFiles({name:'oversized.pdf',mimeType:'application/pdf',buffer:oversized});
-  await page.locator('#upload button').click();
+  await page.locator('#upload button.create-guide').click();
   await status.filter({hasText:/1ファイル5 MB(?:まで|以内)/u}).waitFor({timeout:60000});
   assert.equal(uploads,0);
   console.log('PASS 41 pages and 5000001 bytes rejected before upload');
