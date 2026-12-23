@@ -1,4 +1,4 @@
-export function documentFileOrder(input, list, status, onReorder=()=>{}) {
+export function documentFileOrder(input, list, status, {limit=9,onChange=()=>{}}={}) {
   const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
   const animations=new WeakMap();
   const dialog=list.closest('dialog');
@@ -8,6 +8,11 @@ export function documentFileOrder(input, list, status, onReorder=()=>{}) {
     rows.forEach((row,index)=>{
       row.element.firstChild.textContent=String(index+1);
       row.handle.setAttribute('aria-label',row.file.name+'の順番を変更（'+(index+1)+'番目）');
+      row.handle.disabled=disabled;
+      row.up.disabled=disabled || index===0;
+      row.down.disabled=disabled || index===rows.length-1;
+      row.remove.disabled=disabled;
+      row.sort.hidden=rows.length<2;
     });
   }
 
@@ -34,8 +39,9 @@ export function documentFileOrder(input, list, status, onReorder=()=>{}) {
   }
 
   function announce(row) {
+    delete status.dataset.error;
     status.textContent=row.file.name+'を'+(rows.indexOf(row)+1)+'番目に移動しました。';
-    onReorder();
+    onChange(files());
   }
 
   function scrollNearEdge(y) {
@@ -85,7 +91,7 @@ export function documentFileOrder(input, list, status, onReorder=()=>{}) {
     animations.get(row.element)?.cancel();
     drag={row,index:rows.indexOf(row),pointer:event.pointerId,start:event.clientY,y:event.clientY,
       grab:event.clientY-row.element.getBoundingClientRect().top,active:false};
-    list.setPointerCapture(event.pointerId);
+    try { list.setPointerCapture(event.pointerId); } catch {}
   });
   list.addEventListener('pointermove',event=>{
     if (event.pointerId!==drag?.pointer) return;
@@ -122,37 +128,87 @@ export function documentFileOrder(input, list, status, onReorder=()=>{}) {
     if (index>=0 && index<rows.length && move(row,index)) announce(row);
   });
 
-  function reset() {
-    endDrag(true);
-    status.textContent='';
-    rows=Array.from(input.files,file=>{
-      const element=document.createElement('li');
-      const number=document.createElement('span');
-      number.className='file-order-number';
-      number.setAttribute('aria-hidden','true');
-      const name=document.createElement('span');
-      name.className='file-order-name';
-      name.textContent=file.name;
-      const handle=document.createElement('button');
-      handle.type='button';
-      handle.className='file-order-handle';
-      handle.title='ドラッグ、または上下矢印キーで移動';
-      element.append(number,name,handle);
-      return {file,element,handle};
-    });
-    list.replaceChildren(...rows.map(row=>row.element));
-    list.parentElement.hidden=rows.length<2;
+  function announceSelection(message) {
+    delete status.dataset.error;
+    status.textContent=message;
     numberRows();
+    onChange(files());
   }
-  input.addEventListener('change',reset);
-  reset();
+
+  function makeRow(file) {
+    const element=document.createElement('li');
+    const number=document.createElement('span');
+    number.className='file-order-number';
+    number.setAttribute('aria-hidden','true');
+    const name=document.createElement('span');
+    name.className='file-order-name';
+    name.textContent=file.name;
+    const controls=document.createElement('div');
+    controls.className='file-order-controls';
+    const sort=document.createElement('div');
+    sort.className='file-order-sort';
+    function button(text,label,className) {
+      const control=document.createElement('button');
+      control.type='button';
+      control.className=className;
+      control.textContent=text;
+      control.setAttribute('aria-label',label);
+      control.title=label;
+      return control;
+    }
+    const handle=button('','取っ手をドラッグ、または上下矢印キーで移動','file-order-handle');
+    const up=button('↑',file.name+'を上へ','file-order-step');
+    const down=button('↓',file.name+'を下へ','file-order-step');
+    const remove=button('×',file.name+'を選択から外す','file-order-remove');
+    sort.append(handle,up,down);
+    controls.append(sort,remove);
+    element.append(number,name,controls);
+    const row={file,element,handle,up,down,remove,sort};
+    for (const [control,step] of [[up,-1],[down,1]]) {
+      control.onclick=()=>{
+        if (move(row,rows.indexOf(row)+step)) announce(row);
+        (control.disabled ? handle : control).focus({preventScroll:true});
+      };
+    }
+    remove.onclick=()=>{
+      const index=rows.indexOf(row);
+      rows.splice(index,1);
+      element.remove();
+      announceSelection(file.name+'を選択から外しました。'+rows.length+'件選択中。');
+      (rows[Math.min(index,rows.length-1)]?.remove ?? input).focus({preventScroll:true});
+    };
+    return row;
+  }
+
+  const files=()=>rows.map(row=>row.file);
+  input.addEventListener('change',()=>{
+    const selected=Array.from(input.files);
+    input.value='';
+    if (!selected.length || disabled) return;
+    if (rows.length+selected.length>limit) {
+      status.dataset.error='true';
+      status.textContent=limit ? '選べるファイルは合計'+limit+'件までです。選択済みのファイルは残しています。' : '追加資料は上限に達しています。';
+      return;
+    }
+    endDrag(true);
+    const added=selected.map(makeRow);
+    rows.push(...added);
+    list.append(...added.map(row=>row.element));
+    announceSelection(rows.length+'件選択中。');
+  });
   return {
-    files:()=>rows.map(row=>row.file),
-    reset,
+    files,
+    reset() {
+      endDrag(true);
+      input.value='';
+      rows=[];
+      list.replaceChildren();
+      announceSelection('');
+    },
     setDisabled(value) {
       disabled=value;
-      if (disabled) endDrag();
-      for (const {handle} of rows) handle.disabled=value;
+      if (disabled) endDrag(true);
+      numberRows();
     },
   };
 }
