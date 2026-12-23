@@ -16,13 +16,6 @@ async function paint(pdf,w,h,draw) {
   return pdf.embedPng(await blob.arrayBuffer());
 }
 
-function drawRowBackground(context,y,w,h,color) {
-  context.beginPath();
-  context.roundRect(left,y,w,h,7);
-  context.fillStyle=color;
-  context.fill();
-}
-
 export async function writeBindingCover(pdf,sources) {
   const cover=pdf.getPage(0);
   const rowHeight=Math.min(29,(height-firstRow-36)/sources.length);
@@ -30,18 +23,25 @@ export async function writeBindingCover(pdf,sources) {
   const picture=await paint(pdf,width,height,context=>{
     context.fillStyle='#fff';
     context.fillRect(0,0,width,height);
-    drawRowBackground(context,62,right-left,54,'#ebebeb');
+    context.fillStyle='#ebebeb';
+    context.fillRect(left,62,right-left,54);
     context.fillStyle='#222';
     context.font='bold 24px sans-serif';
     context.textAlign='center';
-    context.fillText('目次',width/2,97);
+    context.fillText('目次',width/2,90);
+    context.font='10px sans-serif';
+    context.fillStyle='#555';
+    context.fillText('全体のページ数は右上',width/2,108);
     context.textAlign='right';
     context.font='bold 11px sans-serif';
     context.fillStyle='#333';
-    context.fillText('1',width-11,15);
+    context.fillText('1 / '+pdf.getPageCount(),width-11,15);
     for (const [index,file] of sources.entries()) {
       const y=firstRow+index*rowHeight;
-      if (index%2===0) drawRowBackground(context,y,right-left,rowHeight-3,'#f1f1f1');
+      if (index%2===0) {
+        context.fillStyle='#f1f1f1';
+        context.fillRect(left,y,right-left,rowHeight-3);
+      }
       context.textAlign='left';
       context.font='14px sans-serif';
       context.fillStyle='#222';

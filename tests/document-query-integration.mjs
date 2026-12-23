@@ -25,6 +25,7 @@ const schoolPages=[
  '桜丘高等学校の受験料は12000円です。',
  '西桜丘高校の受験料は56000円です。',
  '桜丘高等専門学校の受験料は34000円です。',
+ '桜丘中学校の受験料は7800円です。',
 ];
 const schoolEnv={ROOMS:{idFromName:name=>name,get:()=>({fetch:async url=>Response.json(url.endsWith('/data')?{pages:schoolPages,owner:'author',sourceType:'pdf'}:null)})}};
 const schoolAsk=async question=>(await documents(new Request('https://test/documents/10000000-0000-0000-0000-000000000000/ask',{method:'POST',body:JSON.stringify({question})}),schoolEnv,{uid:'author'})).json();
@@ -34,7 +35,14 @@ for (const name of ['桜丘高校','桜丘高等学校']) {
  assert.deepEqual(result.items[0].evidence,[{page:1,quote:schoolPages[0]}]);
 }
 assert.equal((await schoolAsk('西桜丘高等学校の受験料はいくら？')).answer,'56000円');
-assert.equal((await schoolAsk('桜丘高等専門学校の受験料はいくら？')).answer,'34000円');
+for (const [name,page,fee] of [['桜丘高等専門学校',3,'34000円'],['桜丘高専',3,'34000円'],['桜丘中学校',4,'7800円'],['桜丘中学',4,'7800円']]) {
+ const result=await schoolAsk(name+'の受験料はいくら？');
+ assert.equal(result.answer,fee);
+ assert.deepEqual(result.items[0].evidence,[{page,quote:schoolPages[page-1]}]);
+}
+schoolPages.push('R8入試表\nA1 校名 | J1 一般入試\nA2 桜丘高等学校 | J2 9科14以上\nA3 桜丘高等専門学校 | J3 9科19以上');
+assert.equal((await schoolAsk('令和8年度の桜丘高校の一般入試の基準は？')).answer,'9科14以上');
+assert.equal((await schoolAsk('令和8年度の桜丘高専の一般入試の基準は？')).answer,'9科19以上');
 try {
  const materials=Array.from({length:16},(_,i)=>('Unrelated landscape section '+i+'. ').repeat(28));
  materials[11]=schoolPages[0];

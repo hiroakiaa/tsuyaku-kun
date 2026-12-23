@@ -1,4 +1,4 @@
-import {normalizeSchoolTerms} from './document-query-text.js';
+import {normalizeSchoolTerms,schoolLabelsMatch} from './document-query-text.js';
 const compact = text => text.normalize('NFKC').replace(/\s/g,'');
 
 const pdfPageText = new WeakMap();
@@ -48,9 +48,10 @@ export async function lookupTableCell(pdf, question,{overview=false}={}) {
   if (!match) return null;
   const [,rowName,fieldName]=match;
   const normalizeLabel = text=>{
-    const label=compact(text).replace(/(?:高等学校|高校)$/u,'');
+    const label=normalizeSchoolTerms(compact(text));
     return /^(?:技[・･]?家|技術[・･]?家庭(?:科)?)$/u.test(label)?'技術・家庭':label;
   };
+  const queryLabel=normalizeLabel(rowName);
   const normalizeColumn = text=>compact(text).replace(/^取(?:り)?組み?(?=$|\()/u,'取組');
   const columnName=normalizeColumn(fieldName);
   const matches=[];
@@ -165,16 +166,17 @@ export async function lookupTableCell(pdf, question,{overview=false}={}) {
         tableEnd=end;
         const row=cells.filter(cell=>cell.y>start && cell.y<end);
         const school=row.filter(cell=>cell.x>=schoolLeft && cell.x<schoolRight).sort((a,b)=>a.y-b.y);
-        const originalLabel=compact(school.map(cell=>cell.text).join('')).replace(/(?:高等学校|高校)$/u,'');
+        const originalLabel=school.map(cell=>cell.text).join('');
         const label=normalizeLabel(originalLabel);
-        if(label!==normalizeLabel(rowName) && (continued || !label.includes(normalizeLabel(rowName)))) continue;
+        const exact=schoolLabelsMatch(label,queryLabel);
+        if (!exact && (continued || !label.includes(queryLabel) || /(?:高校|高専|中学)$/u.test(queryLabel))) continue;
         const values=row.filter(cell=>cell.x>left && cell.x<right).sort((a,b)=>Math.abs(a.y-b.y)<2 ? a.x-b.x : a.y-b.y);
         const quote=values.map(cell=>cell.text.trim()).filter(Boolean).join('\n');
         const key = [number,start,end,left,right].join(':');
         const prior=matches.find(item=>item.key===key);
         if(quote && (!prior||overview&&header.y<prior.headerY)){
           if(prior)matches.splice(matches.indexOf(prior),1);
-          matches.push({key,rowKey:[number,start,end].join(':'),left,right,headerY:header.y,headerName:header.text,label,exact:label===normalizeLabel(rowName),answer:quote,evidence:[{page:number,quote}]});
+          matches.push({key,rowKey:[number,start,end].join(':'),left,right,headerY:header.y,headerName:header.text,label,exact,answer:quote,evidence:[{page:number,quote}]});
         }
       }
       const lastStart=schoolRules.at(-2);
