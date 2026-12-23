@@ -1301,14 +1301,15 @@ export async function documents(request,env,auth,photoCatalog=documentPhotoCatal
   let payload;
   try { payload=JSON.parse(input); } catch { return fail('質問の形式を確認してください。'); }
   if (!payload || typeof payload!=='object' || Array.isArray(payload)) return fail('質問の形式を確認してください。');
-  const {question:currentQuestion,previousQuestion,benchmarkMode,answerLanguage} = payload;
+  const {question:currentQuestion,previousQuestion:prior,benchmarkMode,answerLanguage} = payload;
   if (answerLanguage!==undefined && !answerLanguages.has(answerLanguage)) return fail('回答言語を確認してください。');
   const language = answerLanguage==='ja' ? null : answerLanguages.get(answerLanguage);
   if (typeof currentQuestion!=='string'||!evidenceMatchText(currentQuestion)||currentQuestion.length>300) return fail('質問は300文字までです。');
   const pageScope=requestedDocumentPages(currentQuestion,record.pages.length);
   if(pageScope?.invalid)return fail('指定されたページを確認してください。');
   if(pageScope){record.pages=record.pages.map((text,index)=>pageScope.pages.includes(index+1)?text:'');record.index=searchIndex(record.pages);}
-  const question = typeof previousQuestion==='string' && previousQuestion.trim() && previousQuestion.length<=300
+  const previousQuestion = typeof prior==='string' && prior.trim() && prior.length<=300 && prior.trim()!==currentQuestion.trim() ? prior : undefined;
+  const question = previousQuestion
     ? JSON.stringify({前の質問:previousQuestion,今回の質問:currentQuestion})
     : currentQuestion;
   const bilingual=language && !['ja','ja-easy','en'].includes(answerLanguage);

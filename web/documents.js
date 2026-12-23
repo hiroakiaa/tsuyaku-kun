@@ -5,7 +5,7 @@ import {processDocumentFiles,processDocumentChat} from './document-file-batch.js
 import {documentFileOrder} from './document-file-order.js';
 import {nextDocumentTranslation} from './document-translation-queue.js';
 import {preventCompositionSubmit,documentFilename} from './document-interaction.js';
-const DOCUMENT_RELEASE='321';
+const DOCUMENT_RELEASE='322';
 import {numericText} from './document-values.js?v=1';
 import {unreadablePages} from './document-reading-quality.js?v=2';
 import {installDocumentFirstHelp} from './document-first-help.js?v=1';
@@ -2206,7 +2206,7 @@ async function reader() {
     questionBubble ??= append(log,'div',question,'bubble user');
     let box=resume?.box;
     log.append(status);
-    const entry = resume?.entry ?? {question,items:[]};
+    const entry = resume?.entry ?? {question,previousQuestion,items:[]};
     const saveEntry=()=>{if(!entry.items.some(item=>item.answer&&item.evidence?.length))return;history=[...history.filter(row=>row!==entry),entry].slice(-10);try{sessionStorage.setItem(historyKey,JSON.stringify(history));}catch{}};
     let stage = '接続';
     let httpStatus;
@@ -2429,7 +2429,7 @@ async function reader() {
       delete entry.interrupted;
       recordAnswerMetrics();
       lastQuestion = entry.items.at(-1)?.worksheetContext ?? question;
-      history = [...history,entry].slice(-10);
+      history = [...history.filter(row=>row!==entry),entry].slice(-10);
       try { sessionStorage.setItem(historyKey,JSON.stringify(history)); } catch {}
       status.textContent = '';
     } catch (error) {
@@ -2482,7 +2482,10 @@ async function reader() {
     field.value = '';
     readingPosition(id,{draft:''});
     if (!wide.matches) field.blur();
-    void sendQuestion(question,lastQuestion);
+    const previous = history.at(-1);
+    // Preserve the original context when repeating a follow-up.
+    const context = previous?.question===question ? previous.previousQuestion : lastQuestion;
+    void sendQuestion(question,context);
   });
   await showPdf(selectedPage || 1);
   setSplit(split);

@@ -236,6 +236,16 @@ console.log('PASS Terra only reviews unsupported questions and retains source va
     }),env,{uid})).json();
     const a=await ask('雨天時の持ち物について教えてください。');
     assert.equal(a.answer,'レインコート');
+    for (const previousQuestion of ['雨天時の持ち物について教えてください。',' 雨天時の持ち物について教えてください。 ']) {
+      const response=await documents(new Request('https://test/documents/20000000-0000-0000-0000-000000000000/ask',{
+        method:'POST',headers:{Accept:'application/x-ndjson'},
+        body:JSON.stringify({question:'雨天時の持ち物について教えてください。',previousQuestion}),
+      }),env,{uid:'author'});
+      const events=(await response.text()).trim().split('\n').map(line=>JSON.parse(line));
+      assert.equal(events.at(-1).reuse,'saved-answer');
+      assert.deepEqual(events.filter(event=>event.item).map(event=>event.item),a.items);
+    }
+    assert.equal(calls,1,'repeating the question must never regenerate a complete saved answer');
     const canonical=[...entries.keys()].find(name=>name.startsWith('/document/answer/'));
     assert.ok(oldCacheKey);
     entries.set('/document/answer/'+oldCacheKey,entries.get(canonical));
