@@ -19,6 +19,7 @@ const paths={
  copy:'M8 8h12v13H8ZM4 16H2V2h13v2',camera:'M3 6h5l2-3h4l2 3h5v15H3ZM8 13a4 4 0 1 0 8 0 4 4 0 0 0-8 0',
  pen:'M4 16L16 4l4 4L8 20l-5 1 1-5M14 6l4 4',
  ellipsis:'M5 12h.1M12 12h.1M19 12h.1',
+ 'grip-vertical':'M9 6h.1M15 6h.1M9 12h.1M15 12h.1M9 18h.1M15 18h.1',
  globe:'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20M2 12h20M12 2c-5 4-5 16 0 20m0-20c5 4 5 16 0 20',
  lock:'M5 10h14v11H5ZM8 10V7a4 4 0 1 1 8 0v3M12 14v3',
  language:'M2 5h12M8 2v3M4 8c2 5 5 7 9 9M12 5c-1 5-4 9-9 12M13 21l4-11 4 11M15 17h4',

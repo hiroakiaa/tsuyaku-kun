@@ -5,7 +5,7 @@ import {processDocumentFiles,processDocumentChat} from './document-file-batch.js
 import {documentFileOrder} from './document-file-order.js';
 import {nextDocumentTranslation} from './document-translation-queue.js';
 import {preventCompositionSubmit,documentFilename} from './document-interaction.js';
-const DOCUMENT_RELEASE='320';
+const DOCUMENT_RELEASE='321';
 import {numericText} from './document-values.js?v=1';
 import {unreadablePages} from './document-reading-quality.js?v=2';
 import {installDocumentFirstHelp} from './document-first-help.js?v=1';
@@ -377,7 +377,7 @@ function teacher() {
   const createButton=$('#upload .create-guide');
   const titleField=$('#create-title-field');
   const titleInput=titleField.querySelector('input');
-  const defaultTitle=files=>automaticDocumentTitle(files[0].name,new Date(),files.length>1?' ほか'+(files.length-1)+'資料':'');
+  const defaultTitle=files=>automaticDocumentTitle(fileOrder.nameFor(files[0]),new Date(),files.length>1?' ほか'+(files.length-1)+'資料':'',false);
   let titleEdited=false,preflight;
   const fileOrder=documentFileOrder(fileInput,$('#upload-file-order'),$('#upload-file-order-status'),{onChange:updateSelection});
   titleInput.addEventListener('input',()=>{titleEdited=Boolean(titleInput.value.trim());});
@@ -408,6 +408,7 @@ function teacher() {
     event.preventDefault();
     const button = event.submitter;
     if (createButton.disabled) return;
+    fileOrder.commitName();
     const baseData = new FormData(event.currentTarget);
     const files = fileOrder.files();
     if (!files.length) return;
@@ -429,7 +430,7 @@ function teacher() {
           const {convertDocument}=await import('./document-convert.js?v=95');
           const converted=await convertDocument(file);
           return {file:converted.file,pages:converted.image?await extract(converted.file,document.createElement('span')):converted.pages};
-        },(file,index)=>{status.textContent=(index+1)+' / '+files.length+' 件目を読み込んでいます：'+file.name;});
+        },(file,index)=>{status.textContent=(index+1)+' / '+files.length+' 件目を読み込んでいます：'+fileOrder.nameFor(file);},fileOrder.nameFor);
         status.textContent='目次を作成しています…';
         const {addBindingCover}=await import('./document-binding-cover.js');
         bundle=await addBindingCover(bundle);
@@ -440,7 +441,7 @@ function teacher() {
       for (const [key,value] of baseData) if (key!=='pdf') data.append(key,value);
       data.set('pdf',bundle?.file??file);
       data.set('title',titleInput.value.trim() || defaultTitle(files));
-      data.set('sourceName',files[0].name);
+      data.set('sourceName',fileOrder.nameFor(files[0]));
       if (bundle) {
         data.set('boundFiles',JSON.stringify(bundle.sources));
         data.set('bindingCover','1');
@@ -2019,6 +2020,7 @@ async function reader() {
     const button = event.submitter;
     const status = $('#material-status');
     if (button.disabled) return;
+    appendOrder.commitName();
     const files = appendOrder.files();
     if (!files.length) return;
     addInput.disabled = true;
@@ -2032,7 +2034,7 @@ async function reader() {
       const bundle=await appendDocumentBundle(await(await getOriginalPdf()).getData(),basePages,files,async file=>{
         if(/\.pdf$/i.test(file.name))return {file,pages:await extract(file,status)};
         const {convertDocument}=await import('./document-convert.js?v=95'),converted=await convertDocument(file);return {file:converted.file,pages:converted.image?await extract(converted.file,status):converted.pages};
-      },(file,index)=>{status.textContent=(index+1)+' / '+files.length+' 件目を読み込んでいます：'+file.name;},doc.bindingCover?doc.toc.map(({title,page})=>({name:title,start:page})):undefined);
+      },(file,index)=>{status.textContent=(index+1)+' / '+files.length+' 件目を読み込んでいます：'+appendOrder.nameFor(file);},doc.bindingCover?doc.toc.map(({title,page})=>({name:title,start:page})):undefined,appendOrder.nameFor);
       const data=new FormData();data.set('pdf',bundle.file);data.set('pages',JSON.stringify(bundle.pages));data.set('sources',JSON.stringify(bundle.sources));data.set('readingQuality',JSON.stringify(bundle.pages.readingQuality));data.set('revision',String(doc.revision??0));status.textContent='PDFと本文をまとめて保存しています…';
       const updated=await request(api+'/append',{method:'POST',body:data});try{const previous='document-qa-questions:'+id+(doc.revision?':'+doc.revision:''),next='document-qa-questions:'+id+':'+updated.revision;const saved=sessionStorage.getItem(previous);if(saved)sessionStorage.setItem(next,saved);const scroll=sessionStorage.getItem(previous+':scroll');if(scroll!==null)sessionStorage.setItem(next+':scroll',scroll);}catch{}readingPosition(id,{page:updated.start});addForm.reset();appendOrder.reset();$('#material-dialog').close();location.reload();
     } catch(error) { status.textContent = error.message; }

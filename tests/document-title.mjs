@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
-import {automaticDocumentTitle} from '../web/document-title.js';
+import {automaticDocumentTitle,documentFileStem} from '../web/document-title.js';
 import {documents,documentStorage} from '../server/documents.js';
 const now=new Date('2026-11-18T16:00:00Z');assert.equal(automaticDocumentTitle('入学説明会.pdf',now),'20261119_入学説明会');assert.equal(automaticDocumentTitle('表.xlsx',now),'20261119_表');assert.ok(automaticDocumentTitle('😀'.repeat(100)+'.pdf',now).length<=100);
+assert.equal(documentFileStem('案内.初版.pdf'),'案内.初版');
+assert.equal(automaticDocumentTitle('案内.初版',now,'',false),'20261119_案内.初版');
 let record={owner:'creator',title:'old',visibility:'shared',createdAt:123,pages:['test']};const storage={get:async()=>record,put:async(key,value)=>{assert.equal(key,'document');record=value;},transaction:async fn=>fn(storage)};
 const change=owner=>documentStorage(new Request('https://room/document/title',{method:'POST',body:JSON.stringify({owner,title:'new name'})}),storage,{});
 assert.equal((await change('other')).status,403);assert.equal(record.title,'old');assert.equal((await change('creator')).status,200);assert.equal(record.title,'new name');

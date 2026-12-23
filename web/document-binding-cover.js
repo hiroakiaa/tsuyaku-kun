@@ -1,5 +1,5 @@
 import {DOCUMENT_BUNDLE_BYTES,DOCUMENT_BUNDLE_MB,DOCUMENT_BUNDLE_PAGES} from './document-limits.js';
-import {degrees,PDFDocument,PDFName} from './document-pdf-lib.mjs';
+import {degrees,drawImage,PDFDict,PDFDocument,PDFName,PDFRef} from './document-pdf-lib.mjs';
 
 const width=595,height=842;
 const left=48,right=547,firstRow=140;
@@ -62,22 +62,48 @@ export async function writeBindingCover(pdf,sources) {
   cover.node.set(PDFName.of('Annots'),pdf.context.obj(annotations));
 }
 
-export async function numberBoundPages(pdf,from=1) {
+// Keep the stamp in a named resource so an append can update the total in place.
+const stampKey=PDFName.of('TsuyakuKunPageStamp');
+const stampWidth=68,stampHeight=22,margin=24;
+export async function numberBoundPages(pdf,previousPageCount=1) {
+  const total=pdf.getPageCount();
   for (const [index,page] of pdf.getPages().entries()) {
-    if (index<from) continue;
-    const picture=await paint(pdf,28,22,context=>{
+    if (index===0) continue;
+    const picture=await paint(pdf,stampWidth,stampHeight,context=>{
+      context.fillStyle='#fff';
+      context.fillRect(0,0,stampWidth,stampHeight);
       context.textAlign='right';
       context.fillStyle='#333';
       context.font='bold 11px sans-serif';
-      context.fillText(String(index+1),27,15);
+      context.fillText((index+1)+' / '+total,stampWidth-1,15);
     });
-    const {x,y,width:w,height:h}=page.getCropBox();
+    const existing=index<previousPageCount ? page.node.get(stampKey) : undefined;
+    if (existing instanceof PDFName) {
+      const prior=page.node.Resources()?.lookupMaybe(PDFName.of('XObject'),PDFDict)?.get(existing);
+      if (prior instanceof PDFRef) {
+        page.node.setXObject(existing,picture.ref);
+        pdf.context.delete(prior);
+        continue;
+      }
+    }
+    let {x,y,width:w,height:h}=page.getCropBox();
     const rotation=(page.getRotation().angle%360+360)%360;
-    const position=rotation===90 ? {x:x-1,y:y+h-38} : rotation===180 ? {x:x+38,y:y-1} : rotation===270 ? {x:x+w+1,y:y+38} : {x:x+w-38,y:y+h+1};
-    const bounds=rotation===90 ? [x-24,y,w+24,h] : rotation===180 ? [x,y-24,w,h+24] : rotation===270 ? [x,y,w+24,h] : [x,y,w,h+24];
-    page.setMediaBox(...bounds);
-    page.setCropBox(...bounds);
-    page.drawImage(picture,{...position,width:28,height:22,rotate:degrees(rotation)});
+    // Earlier bundles already have a blank margin for the old, single number.
+    if (index<previousPageCount) {
+      if (rotation===90) { x+=margin; w-=margin; }
+      else if (rotation===180) { y+=margin; h-=margin; }
+      else if (rotation===270) { w-=margin; }
+      else { h-=margin; }
+    } else {
+      const bounds=rotation===90 ? [x-margin,y,w+margin,h] : rotation===180 ? [x,y-margin,w,h+margin] : rotation===270 ? [x,y,w+margin,h] : [x,y,w,h+margin];
+      page.setMediaBox(...bounds);
+      page.setCropBox(...bounds);
+    }
+    const inset=stampWidth+10;
+    const position=rotation===90 ? {x:x-1,y:y+h-inset} : rotation===180 ? {x:x+inset,y:y-1} : rotation===270 ? {x:x+w+1,y:y+inset} : {x:x+w-inset,y:y+h+1};
+    const resource=page.node.newXObject('TsuyakuKunPageStamp',picture.ref);
+    page.node.set(stampKey,resource);
+    page.pushOperators(...drawImage(resource,{...position,width:stampWidth,height:stampHeight,rotate:degrees(rotation),xSkew:degrees(0),ySkew:degrees(0)}));
   }
 }
 
