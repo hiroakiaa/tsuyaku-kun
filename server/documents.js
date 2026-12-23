@@ -1056,7 +1056,7 @@ export async function documents(request,env,auth,photoCatalog=documentPhotoCatal
     queueSummary(env,target);
     return reply({id,createdAt},201);
   }
-  const match = /^\/documents\/([a-f0-9-]{36})(?:\/(pdf|ask|remove|remove-with-password|remove-with-session|replace|append|material|toc|text|translate|summary|title|vision))?$/.exec(pathname);
+  const match = /^\/documents\/([a-f0-9-]{36})(?:\/(pdf|ask|remove|remove-with-password|remove-with-session|replace|append|material|toc|text|translate|summary|title|visibility|vision))?$/.exec(pathname);
   if (!match) return fail('資料が見つかりません。',404);
   const [,id,action] = match;
   const target = env.ROOMS.get(env.ROOMS.idFromName('document:'+id));
@@ -1064,9 +1064,12 @@ export async function documents(request,env,auth,photoCatalog=documentPhotoCatal
     const raw=await request.text();if(raw.length>1000)return fail('資料名は100文字以内にしてください。',413);
     let input;try{input=JSON.parse(raw);}catch{return fail('資料名を確認してください。');}
     const title=typeof input.title==='string'?input.title.trim():'';if(!title||title.length>100)return fail('資料名は1～100文字にしてください。');
-    const saved=await target.fetch('https://room/document/title',{method:'POST',body:JSON.stringify({owner:auth.uid,title})});if(!saved.ok)return saved;const result=await saved.json();
-    if(result.visibility==='shared'){const listed=await library.fetch('https://room/document/library',{method:'POST',body:JSON.stringify({id,title,createdAt:result.createdAt})});if(!listed.ok)return fail('共通保管庫の資料名を更新できませんでした。もう一度保存してください。',502);}
-    return reply({title});
+    return target.fetch('https://room/document/title',{method:'POST',body:JSON.stringify({id,owner:auth.uid,title})});
+  }
+  if (action==='visibility' && request.method==='POST') {
+    const visibility=await request.text();
+    if (visibility!=='shared' && visibility!=='device') return fail('保管先を確認してください。');
+    return target.fetch('https://room/document/visibility',{method:'POST',body:JSON.stringify({id,owner:auth.uid,visibility})});
   }
   if(action==='append'&&request.method==='POST'){
     const owner=await target.fetch('https://room/document/owner',{method:'POST',body:auth.uid});if(!owner.ok)return owner;
@@ -1133,9 +1136,8 @@ export async function documents(request,env,auth,photoCatalog=documentPhotoCatal
       if (!/^\d{4}$/u.test(credential)) return fail('パスワードは数字4桁で入力してください。',400);
     }
     const path=passwordRemoval || sessionRemoval ? '/document/remove-shared' : '/document/remove';
-    const removed = await target.fetch('https://room'+path,{method:'POST',body:credential});
+    const removed = await target.fetch('https://room'+path,{method:'POST',headers:{'X-Document-Id':id},body:credential});
     if (!removed.ok) return removed;
-    await library.fetch('https://room/document/library',{method:'DELETE',body:id}).catch(()=>{});
     if (passwordRemoval) {
       const grant=crypto.randomUUID();
       const saved=await library.fetch('https://room/document/delete-session',{method:'POST',body:JSON.stringify({viewer:auth.uid,grant,issue:true})}).catch(()=>null);
@@ -1629,6 +1631,26 @@ export async function documents(request,env,auth,photoCatalog=documentPhotoCatal
     pages:[...new Set(items.flatMap(item=>item.evidence.map(source=>source.page)))]});
 }
 
+// Keep visibility, title and deletion updates ordered with their directory writes.
+const documentListingUpdates=new WeakMap();
+async function updateDocumentListing(storage,task) {
+  const pending=documentListingUpdates.get(storage) ?? Promise.resolve();
+  const next=pending.catch(()=>{}).then(task);
+  documentListingUpdates.set(storage,next);
+  try { return await next; }
+  finally { if (documentListingUpdates.get(storage)===next) documentListingUpdates.delete(storage); }
+}
+
+async function putDocumentListing(env,id,visibility,title,createdAt) {
+  if (!id) return true;
+  const library=env.ROOMS.get(env.ROOMS.idFromName('__document_library__'));
+  const options=visibility==='shared'
+    ? {method:'POST',body:JSON.stringify({id,title,createdAt})}
+    : {method:'DELETE',body:id};
+  try { return (await library.fetch('https://room/document/library',options)).ok; }
+  catch { return false; }
+}
+
 export async function documentStorage(request,storage,env) {
   const path = new URL(request.url).pathname;
   if (path.startsWith('/document/ui-locale/') && request.method==='POST') {
@@ -1965,9 +1987,34 @@ export async function documentStorage(request,storage,env) {
     });
     return reply({ok:true});
   }
-  if(path==='/document/title'&&request.method==='POST'){
-    const input=await request.json();if(typeof input.title!=='string'||!input.title.trim()||input.title.length>100)return fail('資料名を確認してください。');
-    return storage.transaction(async tx=>{const current=await tx.get('document');if(!current)return fail('資料が見つかりません。',404);if(current.owner!==input.owner)return fail('資料名を変更できるのは作成者だけです。',403);const title=input.title.trim();await tx.put('document',{...current,title});return reply({title,visibility:current.visibility,createdAt:current.createdAt});});
+  if (['/document/title','/document/visibility'].includes(path) && request.method==='POST') {
+    const input=await request.json();
+    const editingTitle=path==='/document/title';
+    const title=typeof input.title==='string' ? input.title.trim() : '';
+    if (editingTitle && (!title || title.length>100)) return fail('資料名を確認してください。');
+    if (!editingTitle && !['device','shared'].includes(input.visibility)) return fail('保管先を確認してください。');
+    return updateDocumentListing(storage,async()=>{
+      const current=await storage.get('document');
+      if (!current) return fail('資料が見つかりません。',404);
+      if (current.owner!==input.owner) return fail('変更できるのは資料の作成者だけです。',403);
+      const nextTitle=editingTitle ? title : current.title;
+      const visibility=editingTitle ? current.visibility : input.visibility;
+      const createdAt=current.createdAt ?? (current.expires ? current.expires-LEGACY_RETENTION_MS : Date.now());
+      if ((!editingTitle || visibility==='shared') && !await putDocumentListing(env,input.id,visibility,nextTitle,createdAt)) {
+        return fail('共通保管庫を更新できませんでした。もう一度お試しください。',502);
+      }
+      try {
+        await storage.transaction(async tx=>{
+          const latest=await tx.get('document');
+          if (!latest) throw Error('Document no longer available');
+          await tx.put('document',{...latest,title:nextTitle,visibility,createdAt});
+        });
+      } catch {
+        if (!editingTitle || visibility==='shared') await putDocumentListing(env,input.id,current.visibility,current.title,createdAt);
+        return fail('資料を更新できませんでした。もう一度お試しください。',502);
+      }
+      return reply({title:nextTitle,shared:visibility==='shared',createdAt});
+    });
   }
   if (path==='/document/owner') return record.owner===await request.text() ? reply({ok:true}) : fail('作成者だけが資料を追加できます。',403);
   if (path==='/document/material' && request.method==='POST') {
@@ -2011,20 +2058,27 @@ export async function documentStorage(request,storage,env) {
     const shared=record.visibility==='shared';
     const canRemove=record.owner===request.headers.get('X-Document-Viewer');
     if (!shared && !canRemove) return fail('資料が見つかりません。',404);
-    return reply({title:record.title,shared,canRemove});
+    return reply({title:record.title,shared,canRemove,createdAt:record.createdAt});
   }
   if (['/document/remove','/document/remove-shared'].includes(path) && request.method==='POST') {
     const credential=await request.text();
-    if (path==='/document/remove') {
-      if (record.owner!==credential) return fail('作成者だけが資料を削除できます。',403);
-    } else {
-      if (record.visibility!=='shared') return fail('パスワードで削除できるのは共通資料のみです。',403);
-      const password=env.SHARED_DOCUMENT_DELETE_PASSWORD;
-      if (typeof password!=='string' || !/^\d{4}$/u.test(password)) return fail('パスワードでの削除は利用できません。',503);
-      if (credential!==password) return fail('パスワードが違います。',403);
-    }
-    await storage.deleteAll();
-    return reply({ok:true});
+    return updateDocumentListing(storage,async()=>{
+      const current=await storage.get('document');
+      if (!current) return fail('資料が見つかりません。',404);
+      if (path==='/document/remove') {
+        if (current.owner!==credential) return fail('作成者だけが資料を削除できます。',403);
+      } else {
+        if (current.visibility!=='shared') return fail('パスワードで削除できるのは共通資料のみです。',403);
+        const password=env.SHARED_DOCUMENT_DELETE_PASSWORD;
+        if (typeof password!=='string' || !/^\d{4}$/u.test(password)) return fail('パスワードでの削除は利用できません。',503);
+        if (credential!==password) return fail('パスワードが違います。',403);
+      }
+      if (current.visibility==='shared' && !await putDocumentListing(env,request.headers.get('X-Document-Id'),'device')) {
+        return fail('共通保管庫を更新できませんでした。もう一度お試しください。',502);
+      }
+      await storage.deleteAll();
+      return reply({ok:true});
+    });
   }
   if (path==='/document/pdf') {
     const chunks = await storage.list({prefix:'pdf:'});

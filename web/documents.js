@@ -3,7 +3,7 @@ import {processDocumentFiles,processDocumentChat} from './document-file-batch.js
 import {documentFileOrder} from './document-file-order.js';
 import {nextDocumentTranslation} from './document-translation-queue.js';
 import {preventCompositionSubmit,documentFilename} from './document-interaction.js';
-const DOCUMENT_RELEASE='315';
+const DOCUMENT_RELEASE='316';
 import {numericText} from './document-values.js?v=1';
 import {unreadablePages} from './document-reading-quality.js?v=2';
 import {installDocumentFirstHelp} from './document-first-help.js?v=1';
@@ -203,7 +203,7 @@ function emptyLibraryMessage() {
   return $('#library-search').value.trim() ? '一致する資料がありません。' : '閲覧履歴はまだありません。';
 }
 
-function documentLibrary() {
+function documentLibrary(addActions) {
   const key = 'tsuyaku-document-library';
   const list = $('#library-list');
   const status = $('#library-status');
@@ -236,12 +236,7 @@ function documentLibrary() {
       guide.searchParams.set('v', DOCUMENT_RELEASE);
       link.href = guide.href;
       if (typeof entry.shared==='boolean') append(body,'small',entry.shared?'共通保管庫に公開':'作成したブラウザーで閲覧');
-      const remove = append(card,'button','','library-remove');
-      remove.append(localIcon('trash'));
-      remove.title = '一覧から外す';
-      remove.type = 'button';
-      remove.setAttribute('aria-label',entry.title+'を保管庫から外す');
-      remove.onclick = ()=>{ if (save(entries.filter(item=>item.id!==entry.id))) status.textContent = '保管庫から外しました。'; };
+      addActions?.(card,entry,'device');
     }
   }
   function add(entry) {
@@ -255,6 +250,45 @@ function documentLibrary() {
     render();
   }
   return {add,forget:id=>save(entries.filter(entry=>entry.id!==id))};
+}
+
+function editDocumentTitle(doc,onSaved) {
+  const editor=append(content,'dialog','','panel');
+  editor.id='document-title-editor';
+  editor.setAttribute('aria-label','資料名を変更');
+  const heading=append(editor,'h2','資料名を変更');
+  heading.tabIndex=-1;
+  heading.autofocus=true;
+  const form=append(editor,'form');
+  const label=append(form,'label','資料名');
+  const input=append(label,'input');
+  input.maxLength=100;
+  input.required=true;
+  input.value=doc.title;
+  const actions=append(form,'div','','title-edit-actions');
+  const cancel=append(actions,'button','キャンセル');
+  const save=append(actions,'button','保存');
+  const status=append(form,'p','','fine');
+  status.setAttribute('role','status');
+  cancel.type='button';
+  cancel.onclick=()=>editor.close();
+  save.type='submit';
+  editor.onclose=()=>editor.remove();
+  editor.oncancel=event=>{if (save.disabled) event.preventDefault();};
+  preventCompositionSubmit(form,input);
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if (save.disabled) return;
+    save.disabled=cancel.disabled=true;
+    status.textContent='';
+    try {
+      const result=await request('/documents/'+doc.id+'/title',{method:'POST',body:JSON.stringify({title:input.value.trim()})});
+      editor.close();
+      onSaved(result);
+    } catch(error) { status.textContent=error.message; }
+    finally { save.disabled=cancel.disabled=false; }
+  };
+  editor.showModal();
 }
 
 let documentDeleteSession;
@@ -488,14 +522,24 @@ async function reader() {
   addLanguagePicker($('#pdf-language-picker'));
   document.title = doc.title + '｜資料QA君';
   $('#doc-title').textContent = doc.title;
-  if(doc.canRemove){
-   const editor=document.createElement('dialog');editor.id='document-title-editor';editor.className='panel';editor.setAttribute('aria-label','資料名を変更');
-   const heading=append(editor,'h2','資料名を変更');heading.tabIndex=-1;heading.autofocus=true;const form=append(editor,'form'),label=append(form,'label','資料名'),input=append(label,'input');input.maxLength=100;input.required=true;input.value=doc.title;
-   const actions=append(form,'div','','title-edit-actions'),cancel=append(actions,'button','キャンセル'),save=append(actions,'button','保存'),status=append(form,'p','','fine');status.setAttribute('role','status');cancel.type='button';cancel.onclick=()=>editor.close();save.type='submit';content.append(editor);
-   const open=()=>{input.value=doc.title;status.textContent='';editor.showModal();};
-   for(const title of [$('#pdf-heading'),$('#doc-title')]){title.classList.add('document-title-editable');title.setAttribute('role','button');title.tabIndex=0;title.title='資料名を変更';title.setAttribute('aria-label','資料名を変更');title.onclick=open;title.onkeydown=event=>{if(['Enter',' '].includes(event.key)){event.preventDefault();open();}};}
-   preventCompositionSubmit(form,input);
-   form.onsubmit=async event=>{event.preventDefault();save.disabled=true;try{const result=await request(api+'/title',{method:'POST',body:JSON.stringify({title:input.value.trim()})});doc.title=result.title;for(const selector of ['#doc-title','#pdf-heading','#ask-heading'])$(selector).textContent=doc.title;document.title=doc.title+'｜資料QA君';documentLibrary().add({id,title:doc.title});editor.close();}catch(error){status.textContent=error.message;}finally{save.disabled=false;}};
+  if (doc.canRemove) {
+    const open=()=>editDocumentTitle({...doc,id},result=>{
+      doc.title=result.title;
+      for (const selector of ['#doc-title','#pdf-heading','#ask-heading']) $(selector).textContent=doc.title;
+      document.title=doc.title+'｜資料QA君';
+      documentLibrary().add({id,title:doc.title});
+    });
+    for (const title of [$('#pdf-heading'),$('#doc-title')]) {
+      title.classList.add('document-title-editable');
+      title.setAttribute('role','button');
+      title.tabIndex=0;
+      title.title='資料名を変更';
+      title.setAttribute('aria-label','資料名を変更');
+      title.onclick=open;
+      title.onkeydown=event=>{
+        if (['Enter',' '].includes(event.key)) { event.preventDefault(); open(); }
+      };
+    }
   }
   $('#ask-heading').textContent = doc.title;
   const dialog = $('#pdf-dialog');
@@ -2490,6 +2534,7 @@ try {
     }
 
     function renderShared() {
+      if (menuTrigger && sharedList.contains(menuTrigger)) closeMenu();
       if (!sharedEntries) {
         sharedStatus.textContent=sharedError || '共通の資料を読み込んでいます…';
         return;
@@ -2504,26 +2549,7 @@ try {
         const body=append(card,'div','','library-card-body');
         const link=append(body,'a',entry.title);
         link.href='?id='+encodeURIComponent(entry.id)+'&v='+DOCUMENT_RELEASE;
-        const remove=append(card,'button','','library-remove');
-        remove.type='button';
-        remove.title='共通資料を削除';
-        remove.setAttribute('aria-label',entry.title+'を削除');
-        remove.append(localIcon('trash'));
-        remove.onclick=async ()=>{
-          remove.disabled=true;
-          try {
-            const doc=await request('/documents/'+entry.id+'/remove');
-            confirmDocumentRemoval({...doc,id:entry.id,shared:true},()=>{
-              removedSharedEntries.add(entry.id);
-              localLibrary.forget(entry.id);
-              sharedEntries=sharedEntries.filter(item=>item.id!==entry.id);
-              renderShared();
-              sharedStatus.textContent='共通資料を削除しました。';
-            });
-          } catch(error) {
-            sharedStatus.textContent=error.message;
-          } finally {remove.disabled=false;}
-        };
+        addCardActions(card,entry,'shared');
       }
     }
 
@@ -2543,8 +2569,9 @@ try {
       return sharedLoading;
     }
 
-    deviceButton.onclick=()=>selectLibrary(false);
+    deviceButton.onclick=()=>{closeMenu();selectLibrary(false);};
     sharedButton.onclick=()=>{
+      closeMenu();
       selectLibrary(true);
       // Start from the shared collection, rather than a filter from this browser's local list.
       if (!$('#library-search-panel').hidden) searchToggle.click();
@@ -2559,7 +2586,127 @@ try {
       if (libraryView.viewed) viewedButton.click();
       if (libraryView.search) { searchToggle.click(); search.value=libraryView.search; search.blur(); }
     }
-    const localLibrary=documentLibrary();
+    const menu=append(content,'div','','library-card-menu');
+    menu.id='library-card-menu';
+    menu.hidden=true;
+    menu.setAttribute('role','group');
+    menu.setAttribute('aria-label','資料の操作');
+    let menuTrigger;
+    function closeMenu(refocus=false) {
+      menu.hidden=true;
+      menuTrigger?.setAttribute('aria-expanded','false');
+      if (refocus) menuTrigger?.focus({preventScroll:true});
+      menuTrigger=undefined;
+    }
+    function positionMenu() {
+      if (!menuTrigger?.isConnected) return closeMenu();
+      const anchor=menuTrigger.getBoundingClientRect();
+      if (anchor.bottom<=0 || anchor.top>=window.innerHeight) return closeMenu();
+      const x=Math.max(8,anchor.right-menu.offsetWidth);
+      const below=anchor.bottom+4;
+      const y=below+menu.offsetHeight<=window.innerHeight-8 ? below : Math.max(8,anchor.top-menu.offsetHeight-4);
+      menu.style.left=x+'px';
+      menu.style.top=y+'px';
+    }
+    function menuAction(icon,label,action,danger=false) {
+      const button=append(menu,'button');
+      button.type='button';
+      button.classList.toggle('delete-action',danger);
+      button.append(localIcon(icon),document.createTextNode(label));
+      button.onclick=()=>{closeMenu(true);action();};
+    }
+    async function reloadShared() {
+      await sharedLoading;
+      await loadShared();
+    }
+    function saveCardDetails(doc,result) {
+      const details={id:doc.id,title:result.title,shared:result.shared,createdAt:result.createdAt};
+      localLibrary.add(details);
+      if (result.shared) removedSharedEntries.delete(doc.id);
+      else removedSharedEntries.add(doc.id);
+      if (sharedEntries) {
+        sharedEntries=sharedEntries.filter(entry=>entry.id!==doc.id);
+        if (result.shared) sharedEntries.push(details);
+        renderShared();
+      }
+      void reloadShared();
+    }
+    async function changeVisibility(doc,status) {
+      const toShared=!doc.shared;
+      const message=toShared
+        ? '「'+doc.title+'」を共通の資料に投稿しますか？\n投稿すると、ほかの端末からも誰でも閲覧できます。'
+        : '「'+doc.title+'」をこの端末のみに変更しますか？\n共通保管庫から外れ、ほかの利用者は開けなくなります。';
+      if (!window.confirm(message)) return;
+      try {
+        const result=await request('/documents/'+doc.id+'/visibility',{method:'POST',body:toShared?'shared':'device'});
+        saveCardDetails(doc,result);
+        status.textContent=toShared ? '共通の資料に投稿しました。' : 'この端末のみに変更しました。';
+      } catch(error) { status.textContent=error.message; }
+    }
+    function addCardActions(card,entry,collection) {
+      const trigger=append(card,'button','','library-more');
+      trigger.type='button';
+      trigger.title='資料の操作';
+      trigger.setAttribute('aria-label',entry.title+'の操作');
+      trigger.setAttribute('aria-controls',menu.id);
+      trigger.setAttribute('aria-expanded','false');
+      trigger.append(localIcon('ellipsis'));
+      trigger.onclick=async()=>{
+        if (menuTrigger===trigger) return closeMenu(true);
+        closeMenu();
+        menuTrigger=trigger;
+        menu.replaceChildren();
+        const loading=append(menu,'p','読み込み中…');
+        loading.setAttribute('role','status');
+        menu.hidden=false;
+        trigger.setAttribute('aria-expanded','true');
+        positionMenu();
+        const status=collection==='shared' ? sharedStatus : $('#library-status');
+        try {
+          const doc={...await request('/documents/'+entry.id+'/remove'),id:entry.id};
+          if (menuTrigger!==trigger || !trigger.isConnected) return;
+          menu.replaceChildren();
+          if (doc.canRemove) {
+            menuAction('pen','タイトルを編集',()=>editDocumentTitle(doc,result=>{
+              saveCardDetails(doc,result);
+              status.textContent='タイトルを変更しました。';
+            }));
+            menuAction(doc.shared?'lock':'globe',doc.shared?'この端末のみに変更':'共通の資料に投稿',()=>void changeVisibility(doc,status));
+          }
+          if (doc.shared || doc.canRemove) {
+            menuAction('trash','削除',()=>confirmDocumentRemoval(doc,()=>{
+              removedSharedEntries.add(doc.id);
+              localLibrary.forget(doc.id);
+              if (sharedEntries) {
+                sharedEntries=sharedEntries.filter(item=>item.id!==doc.id);
+                renderShared();
+              }
+              status.textContent='資料を削除しました。';
+            }),true);
+          }
+          if (!doc.canRemove && collection==='device') menuAction('xmark','一覧から外す',()=>localLibrary.forget(doc.id));
+        } catch(error) {
+          if (menuTrigger!==trigger || !trigger.isConnected) return;
+          menu.replaceChildren();
+          append(menu,'p',error.message);
+          if (collection==='device') menuAction('xmark','一覧から外す',()=>localLibrary.forget(entry.id));
+        }
+        positionMenu();
+        menu.querySelector('button')?.focus({preventScroll:true});
+      };
+    }
+    menu.addEventListener('focusout',event=>{
+      if (menuTrigger && event.relatedTarget && event.relatedTarget!==menuTrigger && !menu.contains(event.relatedTarget)) closeMenu();
+    });
+    document.addEventListener('pointerdown',event=>{
+      if (menuTrigger && !menu.contains(event.target) && !menuTrigger.contains(event.target)) closeMenu();
+    });
+    document.addEventListener('keydown',event=>{
+      if (menuTrigger && event.key==='Escape') { event.preventDefault(); closeMenu(true); }
+    });
+    window.addEventListener('resize',positionMenu);
+    window.addEventListener('scroll',()=>{if (menuTrigger) positionMenu();},{passive:true});
+    const localLibrary=documentLibrary(addCardActions);
     for (const element of [allButton,viewedButton]) element.addEventListener('click',renderShared);
     search.addEventListener('input',renderShared);
 

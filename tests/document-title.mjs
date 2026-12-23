@@ -5,6 +5,27 @@ const now=new Date('2026-11-18T16:00:00Z');assert.equal(automaticDocumentTitle('
 let record={owner:'creator',title:'old',visibility:'shared',createdAt:123,pages:['test']};const storage={get:async()=>record,put:async(key,value)=>{assert.equal(key,'document');record=value;},transaction:async fn=>fn(storage)};
 const change=owner=>documentStorage(new Request('https://room/document/title',{method:'POST',body:JSON.stringify({owner,title:'new name'})}),storage,{});
 assert.equal((await change('other')).status,403);assert.equal(record.title,'old');assert.equal((await change('creator')).status,200);assert.equal(record.title,'new name');
-let listed;const environment={ROOMS:{idFromName:n=>n,get:name=>({fetch:async(url,options)=>name==='__document_library__'?(listed=JSON.parse(options.body),Response.json({ok:true})):documentStorage(new Request(url,options),storage,{})})}};
+let listed,rejectListing=false;const environment={ROOMS:{idFromName:n=>n,get:name=>({fetch:async(url,options)=>name==='__document_library__'?(rejectListing ? Response.json({ok:false},{status:503}) : (listed=options.method==='DELETE' ? undefined : JSON.parse(options.body),Response.json({ok:true}))):documentStorage(new Request(url,options),storage,environment)})}};
 const response=await documents(new Request('https://app/documents/11111111-1111-4111-8111-111111111111/title',{method:'POST',body:JSON.stringify({title:'shared renamed'})}),environment,{uid:'creator'});assert.equal(response.status,200);assert.equal(listed.title,'shared renamed');assert.equal(listed.createdAt,123);
 console.log('PASS automatic date/filename title, Unicode length, owner-only rename and shared library metadata update');
+
+const docUrl='https://app/documents/11111111-1111-4111-8111-111111111111';
+const visibility=(uid,value)=>documents(new Request(docUrl+'/visibility',{method:'POST',body:value}),environment,{uid});
+assert.equal((await visibility('another','device')).status,403);
+assert.equal(record.visibility,'shared');
+rejectListing=true;
+assert.equal((await visibility('creator','device')).status,502);
+assert.equal(record.visibility,'shared');
+assert.equal(listed.title,'shared renamed');
+rejectListing=false;
+const hidden=await visibility('creator','device');
+assert.equal(hidden.status,200);
+assert.equal((await hidden.json()).shared,false);
+assert.equal(listed,undefined);
+assert.equal(record.visibility,'device');
+assert.equal((await documents(new Request(docUrl+'/pdf'),environment,{uid:'another'})).status,404);
+assert.equal((await visibility('creator','shared')).status,200);
+assert.equal(record.visibility,'shared');
+assert.equal(listed.title,'shared renamed');
+assert.equal(listed.createdAt,123);
+console.log('PASS owner-only publish and unpublish, preserved title and date, private access, directory failure leaves visibility unchanged');

@@ -98,14 +98,12 @@ button:disabled,input:disabled{opacity:.55;cursor:default}
 .answer-evidence{font-size:.84em;margin-top:.75rem;color:#ccc}
 .answer-evidence h5{font-size:1em;margin:0}
 
-.library-card .library-remove{background:none;border:0;box-shadow:none;color:inherit;font-size:1.3rem}
 body:has(#upload),body:has(.document-library){background:#111;color:#ededed;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
 body:has(#upload) .intro{background:transparent;border:0;box-shadow:none;padding:0 0 1rem}
 body:has(#upload) h1{font-size:clamp(1.25rem,4vw,1.65rem)}
 body:has(#upload) .document-panel,.document-library{background:#18181a;border-color:#353538;border-radius:16px;box-shadow:none}
 .document-panel .primary{background:#ededed;color:#18181a;border-color:transparent}
 .document-panel input::file-selector-button{background:#303033;color:#ededed;border:0;border-radius:8px;padding:.45rem .65rem;margin-inline-end:.65rem}
-.library-card .library-remove{background:none;border:0;box-shadow:none}
 #upload .create-guide{justify-self:end}
 #pdf-dialog{padding:0;height:min(92dvh,100%);overflow:hidden;background:#1c1c1f}
 #pdf-dialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}
@@ -257,7 +255,6 @@ dialog [tabindex="-1"][autofocus]:focus {
 .library-card .library-icon{width:2.25rem;height:2.25rem;background:#ffffff0d;color:inherit;font-size:1rem}
 .library-card-body a{color:inherit;text-underline-offset:.2em}
 .library-card-body small{color:#b7b7bb;font-size:.78rem;margin-top:.12rem}
-.library-card .library-remove{min-width:44px;min-height:44px}
 .document-library .local-icon{display:inline-flex}
 
 .create-panel{max-width:44rem;margin:1rem auto;padding:clamp(1rem,4vw,1.75rem)}
@@ -881,3 +878,48 @@ dialog.panel{margin:auto;box-sizing:border-box;max-width:calc(100vw - 1.5rem);ma
   clip-path: none;
   white-space: normal;
 }
+
+.library-card .library-more {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font-size: 1.35rem;
+}
+.library-card .library-more:is(:hover,[aria-expanded="true"]) { background: #8882; }
+.library-card-menu {
+  position: fixed;
+  z-index: 20;
+  display: grid;
+  width: min(15rem,calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  padding: .3rem;
+  border: 1px solid #46464a;
+  border-radius: .8rem;
+  background: #232326;
+  color: #f5f5f5;
+  box-shadow: 0 .45rem 1.25rem #0007;
+}
+.library-card-menu[hidden] { display: none; }
+.library-card-menu button {
+  display: grid;
+  grid-template-columns: 1.2rem minmax(0,1fr);
+  justify-items: start;
+  align-items: center;
+  gap: .55rem;
+  min-height: 44px;
+  padding: .35rem .65rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+}
+.library-card-menu button:is(:hover,:focus-visible) { background: #fff2; }
+.library-card-menu .delete-action { color: #ffc1bf; }
+.library-card-menu p { margin: .6rem; }
