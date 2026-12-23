@@ -4,7 +4,7 @@ import {processDocumentFiles,processDocumentChat} from './document-file-batch.js
 import {documentFileOrder} from './document-file-order.js';
 import {nextDocumentTranslation} from './document-translation-queue.js';
 import {preventCompositionSubmit,documentFilename} from './document-interaction.js';
-const DOCUMENT_RELEASE='317';
+const DOCUMENT_RELEASE='318';
 import {numericText} from './document-values.js?v=1';
 import {unreadablePages} from './document-reading-quality.js?v=2';
 import {installDocumentFirstHelp} from './document-first-help.js?v=1';
@@ -470,6 +470,7 @@ function teacher() {
       }).finally(()=>clearTimeout(deadline));
       const shared = data.get('visibility')==='shared';
       saveGuide({id:createdId,title:String(data.get('title')).trim(),createdAt,shared});
+      try { sessionStorage.setItem('tsuyaku-library-view',JSON.stringify({shared})); } catch {}
       return createdId;
       };
       let outcome;
@@ -2582,9 +2583,10 @@ try {
     };
 
     let libraryView={};
-    try { libraryView=JSON.parse(sessionStorage.getItem('tsuyaku-library-view') || '{}'); } catch {}
-    selectLibrary(Boolean(libraryView.shared));
-    if (!libraryView.shared) {
+    try { libraryView=JSON.parse(sessionStorage.getItem('tsuyaku-library-view') || '{}') ?? {}; } catch {}
+    const showShared=libraryView.shared!==false;
+    selectLibrary(showShared);
+    if (!showShared) {
       if (libraryView.viewed) viewedButton.click();
       if (libraryView.search) { searchToggle.click(); search.value=libraryView.search; search.blur(); }
     }
