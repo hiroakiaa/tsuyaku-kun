@@ -290,9 +290,11 @@ console.log('PASS equivalent standalone document questions share citations with 
       ]})}}]});
     }
     assert.ok(messages[0].content.startsWith('Translate the input into Spanish'));
-    assert.deepEqual(JSON.parse(messages.at(-1).content),{line_0:'会場はどこですか？',line_1:'シーダー室です。'});
+    assert.deepEqual(JSON.parse(messages.at(-1).content),calls===2
+      ? {line_0:'会場はどこですか？',line_1:'シーダー室で開催されています。'}
+      : {line_1:'シーダー室で開催されています。'});
     return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({
-      line_0:'¿Dónde se celebra?',line_1:'En la sala Cedar.',
+      ...(calls===2 ? {line_0:'¿Dónde se celebra?',line_1:'シーダー室で開催されています。'} : {line_1:'En la sala Cedar.'}),
     })}}]});
   };
   try {
@@ -300,9 +302,9 @@ console.log('PASS equivalent standalone document questions share citations with 
     assert.equal(answer.items[0].answer,'シーダー室です。');
     assert.deepEqual(answer.items[0].evidence,[{page:1,quote:source}]);
     assert.equal((await send('translate',{section:'conversation',language:'es',entries:['   ']})).status,400);
-    const result=await(await send('translate',{section:'conversation',language:'es',entries:['会場はどこですか？','シーダー室です。']})).json();
+    const result=await(await send('translate',{section:'conversation',language:'es',entries:['会場はどこですか？','シーダー室で開催されています。']})).json();
     assert.deepEqual(result,{lines:['¿Dónde se celebra?','En la sala Cedar.']});
-    assert.equal(calls,2);
+    assert.equal(calls,3);
   } finally {globalThis.fetch=originalFetch;}
 }
 console.log('PASS explicit Japanese response with English question and private batched conversation translation');

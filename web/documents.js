@@ -5,7 +5,7 @@ import {processDocumentFiles,processDocumentChat} from './document-file-batch.js
 import {documentFileOrder} from './document-file-order.js';
 import {nextDocumentTranslation} from './document-translation-queue.js';
 import {preventCompositionSubmit,documentFilename} from './document-interaction.js';
-const DOCUMENT_RELEASE='323';
+const DOCUMENT_RELEASE='324';
 import {numericText} from './document-values.js?v=1';
 import {unreadablePages} from './document-reading-quality.js?v=2';
 import {installDocumentFirstHelp} from './document-first-help.js?v=1';
@@ -2082,7 +2082,7 @@ async function reader() {
       form.set('readingQuality',JSON.stringify(pages.readingQuality??[]));
       status.textContent = '要点と目次を更新しています…';
       await request(api+'/replace',{method:'POST',body:form});
-      try { sessionStorage.removeItem(historyKey); sessionStorage.removeItem(historyKey+':translations'); } catch {}
+      try { sessionStorage.removeItem(historyKey); sessionStorage.removeItem(historyKey+':translations-v2'); } catch {}
       if (replacing) readingPosition(id,{page:null});
       location.reload();
     } catch (error) {
@@ -2168,7 +2168,7 @@ async function reader() {
   }
   const turns=new Map();
   const conversationLog=$('#messages');
-  const translationKey=historyKey+':translations';
+  const translationKey=historyKey+':translations-v2';
   const translationCache=new Map();
   try {
     for (const [key,value] of JSON.parse(sessionStorage.getItem(translationKey) ?? '[]').slice(-240)) {
@@ -2284,7 +2284,7 @@ async function reader() {
   window.addEventListener('pagehide',()=>activeQuestionController?.abort());
   askDialog.addEventListener('close',()=>activeQuestionController?.abort());
   async function sendQuestion(question,previousQuestion,questionBubble,resume) {
-    const answerLanguage=selectedLanguage;
+    const answerLanguage=resume?.entry.language ?? selectedLanguage;
     const log = $('#messages');
     if (button.disabled) return;
     button.disabled = true;
