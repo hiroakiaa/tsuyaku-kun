@@ -23,7 +23,10 @@ const DOCUMENT_ANSWER_MODEL = 'gpt-6-luna';
 const DOCUMENT_REVIEW_MODEL = 'gpt-6.1-terra';
 function translationContextKey(parts,pages){const terms=definedDocumentTerms(pages,documentNames(pages.join('\n')));return JSON.stringify(terms.length?[...parts,terms]:parts);}
 const pendingPageTranslations=new Map();
-const answerLanguages = new Map(mergeLanguages([{code:'ja-easy',labelEn:'Plain Japanese'}]).map(language=>[language.code,language.labelEn]));
+// Keep catalog aliases such as Tagalog in addition to the provider registry.
+const answerLanguages = new Map(mergeLanguages([
+  {code:'ja-easy',labelEn:'Plain Japanese'},...documentPhotoCatalog.languages,
+]).map(({code,labelEn})=>[code,code==='tl'?'Tagalog':labelEn]));
 
 const LEGACY_RETENTION_MS = 30 * 86400000;
 const noAnswer = 'この資料では答えを確認できません。学校に聞いてください。';

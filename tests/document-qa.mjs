@@ -309,6 +309,28 @@ console.log('PASS equivalent standalone document questions share citations with 
 }
 console.log('PASS explicit Japanese response with English question and private batched conversation translation');
 
+{
+  const {catalog}=await import('../server/catalog.js');
+  const {selectableCatalog}=await import('../web/selectable-catalog.js');
+  const catalogLanguages=selectableCatalog(catalog).languages;
+  const env={ROOMS:{idFromName:name=>name,get:()=>({fetch:async(url,options)=>{
+    if (url.includes('/ui-locale/')) return Response.json(JSON.parse(options.body));
+    return Response.json({pages:['Bicycles go outside the gate.'],owner:'author'});
+  }})}};
+  for (const {code} of catalogLanguages) {
+    const locale=await documents(new Request('https://test/documents/ui-language/'+code),env,{uid:'author'});
+    assert.equal(locale.status,200,code);
+    assert.ok((await locale.json()).language,code);
+    const ask=await documents(new Request('https://test/documents/20000000-0000-0000-0000-000000000000/ask',{
+      method:'POST',body:JSON.stringify({question:'Which location?',answerLanguage:code,benchmarkMode:'validate'}),
+    }),env,{uid:'author'});
+    assert.equal((await ask.json()).error,'比較方式を確認してください。',code);
+  }
+  const tagalog=await documents(new Request('https://test/documents/ui-language/tl'),env,{uid:'author'});
+  assert.equal((await tagalog.json()).language,'Tagalog');
+}
+console.log('PASS Document QA accepts every selectable locale, including Tagalog');
+
 const japanesePages = Array.from({length:20},()=> '施設の紹介です。'.repeat(70));
 japanesePages[12] = '山 本 学 園の出願は11月20日までです。';
 const lexicalEnv = {
