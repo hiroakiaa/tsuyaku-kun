@@ -5,7 +5,7 @@ import {processDocumentFiles,processDocumentChat} from './document-file-batch.js
 import {documentFileOrder} from './document-file-order.js';
 import {nextDocumentTranslation} from './document-translation-queue.js';
 import {preventCompositionSubmit,documentFilename} from './document-interaction.js';
-const DOCUMENT_RELEASE='322';
+const DOCUMENT_RELEASE='323';
 import {numericText} from './document-values.js?v=1';
 import {unreadablePages} from './document-reading-quality.js?v=2';
 import {installDocumentFirstHelp} from './document-first-help.js?v=1';
@@ -2082,7 +2082,7 @@ async function reader() {
       form.set('readingQuality',JSON.stringify(pages.readingQuality??[]));
       status.textContent = '要点と目次を更新しています…';
       await request(api+'/replace',{method:'POST',body:form});
-      try { sessionStorage.removeItem(historyKey); } catch {}
+      try { sessionStorage.removeItem(historyKey); sessionStorage.removeItem(historyKey+':translations'); } catch {}
       if (replacing) readingPosition(id,{page:null});
       location.reload();
     } catch (error) {
@@ -2141,13 +2141,9 @@ async function reader() {
   const citationsBySection=new WeakMap();
   function renderAnswerItem(answer,item,animate=false) {
     const section = append(answer,'section','','answer-item');
-    append(section,'h4',item.label);
+    if (item.label) append(section,'h4',item.label).className='answer-label';
     renderAnswerText(section,item,animate);
-    if (item.originalFallback) append(section,'p','翻訳を表示できなかったため、資料の原文を表示しています。','fine');
-    if (item.answer && item.englishAnswer) {
-      const english=append(section,'p',item.englishAnswer,'answer-english');
-      english.lang='en';
-    }
+    if (item.originalFallback) append(section,'p','翻訳を表示できなかったため、資料の原文を表示しています。','fine').dataset.documentUi='true';
     if (!item.evidence?.length) return;
     const evidence = append(section,'div','','answer-evidence');
     append(evidence,'span','該当','answer-evidence-label').dataset.documentUi='true';
@@ -2170,19 +2166,116 @@ async function reader() {
 
     }
   }
+  const turns=new Map();
+  const conversationLog=$('#messages');
+  const translationKey=historyKey+':translations';
+  const translationCache=new Map();
+  try {
+    for (const [key,value] of JSON.parse(sessionStorage.getItem(translationKey) ?? '[]').slice(-240)) {
+      if (typeof key==='string' && typeof value==='string') translationCache.set(key,value);
+    }
+  } catch {}
+  const translating=new Map();
+  let viewVersion=0;
+  const translationStatus=document.createElement('div');
+  translationStatus.className='fine';
+  translationStatus.setAttribute('role','status');
+  function saveHistory() {
+    try { sessionStorage.setItem(historyKey,JSON.stringify(history)); } catch {}
+  }
+  function renderTurn(entry,turn,language,missing) {
+    const translate=(text,needed)=> {
+      if (!needed || !text?.trim() || text.length>8000) return text;
+      const key=JSON.stringify([language,text]);
+      if (translationCache.has(key)) return translationCache.get(key);
+      missing.set(key,text);
+      return text;
+    };
+    const changed=entry.language!==language;
+    const question=translate(entry.question,changed || turn.translateQuestion ||
+      translationCache.has(JSON.stringify([language,entry.question])));
+    const items=entry.items.map(item=>{
+      const needsTranslation=changed || item.originalFallback;
+      const answer=translate(item.answer,needsTranslation);
+      return {...item,label:translate(item.label,needsTranslation),answer,
+        originalFallback:item.originalFallback && !translationCache.has(JSON.stringify([language,item.answer])),
+      };
+    });
+    const display=JSON.stringify([language,question,items,entry.fallback,entry.interrupted]);
+    if (turn.display===display) return;
+    turn.display=display;
+    turn.question.textContent=question;
+    turn.answer.replaceChildren();
+    for (const item of items) renderAnswerItem(turn.answer,item);
+    if (entry.fallback) append(turn.answer,'p',entry.fallback).dataset.documentUi='true';
+    if (entry.interrupted) append(turn.answer,'p','回答は途中までです。','fine').dataset.documentUi='true';
+  }
+  async function updateConversationLanguage() {
+    const version=++viewVersion, language=selectedLanguage;
+    const update=()=>{
+      const missing=new Map();
+      for (const [entry,turn] of turns) renderTurn(entry,turn,language,missing);
+      return missing;
+    };
+    const missing=update();
+    translationStatus.replaceChildren();
+    if (!missing.size) { translationStatus.remove(); return; }
+    append(translationStatus,'span','会話を翻訳しています…').dataset.documentUi='true';
+    conversationLog.append(translationStatus);
+    if (!translating.has(language)) {
+      const pending=(async()=>{
+        const rows=[...missing];
+        while (rows.length) {
+          let size=0;
+          const group=[];
+          while (rows.length && group.length<40 && size+rows[0][1].length<=8000) {
+            const row=rows.shift();
+            group.push(row);
+            size+=row[1].length;
+          }
+          const {lines}=await request(api+'/translate',{
+            method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({section:'conversation',language,entries:group.map(([,text])=>text)}),
+          });
+          if (!Array.isArray(lines) || lines.length!==group.length || lines.some(line=>typeof line!=='string' || !line.trim())) throw Error();
+          group.forEach(([key],index)=>translationCache.set(key,lines[index]));
+          try { sessionStorage.setItem(translationKey,JSON.stringify([...translationCache].slice(-240))); } catch {}
+        }
+      })().finally(()=>translating.delete(language));
+      translating.set(language,pending);
+    }
+    try {
+      await translating.get(language);
+      if (version===viewVersion) {
+        const remaining=update();
+        if ([...remaining.keys()].some(key=>!missing.has(key))) void updateConversationLanguage();
+        else translationStatus.remove();
+      }
+    } catch {
+      if (version!==viewVersion) return;
+      update();
+      translationStatus.replaceChildren();
+      append(translationStatus,'span','会話を翻訳できませんでした。').dataset.documentUi='true';
+      const retry=append(translationStatus,'button','再試行');
+      retry.type='button';
+      retry.onclick=()=>void updateConversationLanguage();
+    }
+  }
   for (const entry of history) {
-    const log = $('#messages');
-    append(log,'div',entry.question,'bubble user');
-    const answer = append(log,'div','','bubble');
-    for (const item of entry.items) renderAnswerItem(answer,item);
-    if (entry.fallback) append(answer,'p',entry.fallback);
-    if (entry.interrupted) append(answer,'p','回答は途中までです。','fine');
+    const question=append(conversationLog,'div',entry.question,'bubble user');
+    const answer=append(conversationLog,'div','','bubble');
+    turns.set(entry,{question,answer});
     lastQuestion = entry.items.at(-1)?.worksheetContext ?? entry.question;
   }
+  window.addEventListener('document-language-change',()=>{
+    for (const turn of turns.values()) turn.translateQuestion=true;
+    void updateConversationLanguage();
+  });
+  void updateConversationLanguage();
   citationSequence=answerCitations(history.at(-1)?.items??[],doc.pageCount);
   citation=citationOnPage(citationSequence,selectedPage);
   installDocumentFirstHelp(askForm,{hasConversation:history.length>0});
-  const conversationLog=$('#messages'),scrollKey=historyKey+':scroll';
+  const scrollKey=historyKey+':scroll';
   let scrollSaveTimer;
   const saveConversationScroll=()=>{clearTimeout(scrollSaveTimer);try{sessionStorage.setItem(scrollKey,String(conversationLog.scrollTop));}catch{}};
   conversationLog.addEventListener('scroll',()=>{clearTimeout(scrollSaveTimer);scrollSaveTimer=setTimeout(saveConversationScroll,150);},{passive:true});
@@ -2191,7 +2284,7 @@ async function reader() {
   window.addEventListener('pagehide',()=>activeQuestionController?.abort());
   askDialog.addEventListener('close',()=>activeQuestionController?.abort());
   async function sendQuestion(question,previousQuestion,questionBubble,resume) {
-    const answerLanguage=selectedLanguage==='ja' ? '' : selectedLanguage;
+    const answerLanguage=selectedLanguage;
     const log = $('#messages');
     if (button.disabled) return;
     button.disabled = true;
@@ -2206,8 +2299,8 @@ async function reader() {
     questionBubble ??= append(log,'div',question,'bubble user');
     let box=resume?.box;
     log.append(status);
-    const entry = resume?.entry ?? {question,previousQuestion,items:[]};
-    const saveEntry=()=>{if(!entry.items.some(item=>item.answer&&item.evidence?.length))return;history=[...history.filter(row=>row!==entry),entry].slice(-10);try{sessionStorage.setItem(historyKey,JSON.stringify(history));}catch{}};
+    const entry = resume?.entry ?? {question,previousQuestion,language:answerLanguage,items:[]};
+    const saveEntry=()=>{if(!entry.items.some(item=>item.answer&&item.evidence?.length))return;history=[...history.filter(row=>row!==entry),entry].slice(-10);saveHistory();};
     let stage = '接続';
     let httpStatus;
     status.textContent = '資料から答えを探しています…';
@@ -2255,7 +2348,9 @@ async function reader() {
           item ??= await lookupAlignedTableCell(pdf,question);
           if(!item&&tableOverviewEntity(question))item=await lookupTableCell(pdf,question,{overview:true});
         } catch {}
-        if (item && answerLanguage) {
+        const foreignCell = item?.answer && /\p{L}{2}/u.test(item.answer) &&
+          !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(item.answer);
+        if (item && (answerLanguage!=='ja' || foreignCell)) {
           const [source,...otherSources]=item.evidence??[];
           // Only translate a literal source cell here. Computed and composite answers use the normal pipeline.
           if (!source || otherSources.length || item.answer!==source.quote) item=null;
@@ -2266,17 +2361,18 @@ async function reader() {
               body:JSON.stringify({section:'answer-source',language:answerLanguage,page:source.page,quote:source.quote}),
             }).catch(()=>null);
             controller.signal.throwIfAborted();
-            if (translated?.text?.trim()) item={...item,answer:translated.text,answerLanguage};
+            if (translated?.text?.trim()) item={...item,label:'',answer:translated.text,answerLanguage};
             else item={...item,originalFallback:true};
           }
         }
         if (item) {
-          renderAnswerItem(append(log,'div','','bubble'),item);
+          box ??= append(log,'div','','bubble');
+          renderAnswerItem(box,item);
           entry.items.push(item);
           recordAnswerMetrics();
           lastQuestion = entry.items.at(-1)?.worksheetContext ?? question;
           history = [...history.filter(row=>row!==entry),entry].slice(-10);
-          try { sessionStorage.setItem(historyKey,JSON.stringify(history)); } catch {}
+          saveHistory();
           status.textContent = '';
           measureAnswer('first-grounded-answer');
           citationSequence=answerCitations(entry.items,doc.pageCount);
@@ -2288,7 +2384,7 @@ async function reader() {
       controller.signal.throwIfAborted();
       const response = await fetch(config.api+api+'/ask',{method:'POST',signal:controller.signal,
         headers:await authHeaders({'Content-Type':'application/json',Accept:'application/x-ndjson'}),
-        body:JSON.stringify({question,previousQuestion,answerLanguage:answerLanguage||undefined})});
+        body:JSON.stringify({question,previousQuestion,answerLanguage})});
       httpStatus = response.status;
       if (!response.ok) throw Error((await response.json().catch(()=>null))?.error || '回答を取得できませんでした。');
       stage = '回答受信';
@@ -2318,7 +2414,7 @@ async function reader() {
         return {...item,evidence:[...item.evidence,definition]};
       }
       async function showItem(item) {
-        if (!answerLanguage && /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u.test(question)) {
+        if (answerLanguage==='ja' && /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u.test(question)) {
           const time=/^(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*([ap])\.?m\.?$/iu.exec(item.answer?.trim() ?? '');
           if (time) {
             const [,hour,minute,period]=time;
@@ -2383,7 +2479,7 @@ async function reader() {
           status.textContent = '確認できた回答を表示しています…';
           await showItem(item);
         }
-        if (!entry.items.length) append(answerBox(),'p',entry.fallback=result.answer);
+        if (!entry.items.length) append(answerBox(),'p',entry.fallback=result.answer).dataset.documentUi='true';
       } else {
         if (!response.body) throw Error('回答の受信を開始できませんでした。');
         const reader = response.body.getReader();
@@ -2418,7 +2514,7 @@ async function reader() {
               }
               if (event.done) {
                 finished=true;
-                if (event.answer) append(answerBox(),'p',entry.fallback=event.answer);
+                if (event.answer) append(answerBox(),'p',entry.fallback=event.answer).dataset.documentUi='true';
               }
             }
             if (done) break;
@@ -2430,7 +2526,7 @@ async function reader() {
       recordAnswerMetrics();
       lastQuestion = entry.items.at(-1)?.worksheetContext ?? question;
       history = [...history.filter(row=>row!==entry),entry].slice(-10);
-      try { sessionStorage.setItem(historyKey,JSON.stringify(history)); } catch {}
+      saveHistory();
       status.textContent = '';
     } catch (error) {
       entry.interrupted=true;
@@ -2468,6 +2564,10 @@ async function reader() {
       log.dataset.answerTimings=JSON.stringify(answerTimings);
       delete status.dataset.elapsed;
       button.disabled = false;
+      if (box?.isConnected && (entry.items.length || entry.fallback)) {
+        turns.set(entry,{question:questionBubble,answer:box});
+        if (selectedLanguage!==entry.language) void updateConversationLanguage();
+      }
     }
   }
   const draftField=$('#question');

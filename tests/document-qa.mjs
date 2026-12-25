@@ -73,10 +73,12 @@ try {
   globalThis.fetch=async (_url,{body})=>{
     const messages=JSON.parse(body).messages;
     if (messages[0].content.startsWith('Translate the input into ')) {
-      const text=messages.at(-1).content;
-      translatedTexts.push(text);
-      const translation=text==='入口の右です。' ? 'To the right of the entrance.' : 'Tuesday.';
-      return Response.json({choices:[{finish_reason:'stop',message:{content:translation}}]});
+      const text=JSON.parse(messages.at(-1).content);
+      translatedTexts.push(text.answer);
+      const translation=text.answer==='入口の右です。'
+        ? {label:'Reception',answer:'To the right of the entrance.'}
+        : {label:'Closing day',answer:'Tuesday.'};
+      return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(translation)}}]});
     }
     const input=JSON.parse(messages.at(-1).content);
     const passages=input.資料;
@@ -130,6 +132,7 @@ try {
   const allTranslations=translatedEvents.findIndex(event=>event.replaceItems?.some(item=>item.answer==='Tuesday.'));
   assert.ok(firstTranslation>=0 && firstTranslation<fullReview && fullReview<allTranslations,JSON.stringify(translatedEvents));
   assert.deepEqual(translatedEvents[allTranslations].replaceItems.map(item=>item.evidence[0].page),[4,16]);
+  assert.equal(translatedEvents[firstTranslation].item.label,'Reception');
   assert.deepEqual(translatedTexts,['入口の右です。','火曜日です。']);
   assert.equal(translatedEvents.at(-1).done,true);
   assert.deepEqual(models,Array.from({length:3},()=>['gpt-6-luna','gpt-6.1-terra']).flat());
@@ -266,6 +269,43 @@ console.log('PASS Terra only reviews unsupported questions and retains source va
 }
 console.log('PASS equivalent standalone document questions share citations with other readers; conditions, context and revisions stay separate');
 
+
+{
+  const source='The exhibition is held in the Cedar Room.';
+  const env={OPENAI_DOCUMENT_QA_KEY:'test',ROOMS:{idFromName:name=>name,get:()=>({
+    fetch:async url=>Response.json(url.endsWith('/data') ? {pages:[source],owner:'author'} : null),
+  })}};
+  const send=(action,input)=>documents(new Request('https://test/documents/20000000-0000-0000-0000-000000000000/'+action,{
+    method:'POST',body:JSON.stringify(input),
+  }),env,{uid:'author'});
+  let calls=0;
+  globalThis.fetch=async (_url,{body})=>{
+    calls++;
+    const {messages,store}=JSON.parse(body);
+    assert.equal(store,false);
+    if(calls===1) {
+      assert.ok(messages.some(message=>message.content.includes('Write every answer and label in Japanese')));
+      return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({items:[
+        {label:'会場',answer:'シーダー室です。',sources:[{page:1,quote:source}]},
+      ]})}}]});
+    }
+    assert.ok(messages[0].content.startsWith('Translate the input into Spanish'));
+    assert.deepEqual(JSON.parse(messages.at(-1).content),{line_0:'会場はどこですか？',line_1:'シーダー室です。'});
+    return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({
+      line_0:'¿Dónde se celebra?',line_1:'En la sala Cedar.',
+    })}}]});
+  };
+  try {
+    const answer=await(await send('ask',{question:'Where is the exhibition?',answerLanguage:'ja'})).json();
+    assert.equal(answer.items[0].answer,'シーダー室です。');
+    assert.deepEqual(answer.items[0].evidence,[{page:1,quote:source}]);
+    assert.equal((await send('translate',{section:'conversation',language:'es',entries:['   ']})).status,400);
+    const result=await(await send('translate',{section:'conversation',language:'es',entries:['会場はどこですか？','シーダー室です。']})).json();
+    assert.deepEqual(result,{lines:['¿Dónde se celebra?','En la sala Cedar.']});
+    assert.equal(calls,2);
+  } finally {globalThis.fetch=originalFetch;}
+}
+console.log('PASS explicit Japanese response with English question and private batched conversation translation');
 
 const japanesePages = Array.from({length:20},()=> '施設の紹介です。'.repeat(70));
 japanesePages[12] = '山 本 学 園の出願は11月20日までです。';

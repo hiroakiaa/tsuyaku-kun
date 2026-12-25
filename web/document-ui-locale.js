@@ -95,6 +95,11 @@ export const documentUiLabels=[
   ['再試行','Retry','Reintentar'],
   ['再読み込み','Reload','Volver a cargar'],
   ['読み込んでいます…','Loading…','Cargando…'],
+  ['会話を翻訳しています…','Translating the conversation…','Traduciendo la conversación…'],
+  ['会話を翻訳できませんでした。','Could not translate the conversation.','No se pudo traducir la conversación.'],
+  ['回答は途中までです。','This answer is incomplete.','Esta respuesta está incompleta.'],
+  ['この資料では答えを確認できません。学校に聞いてください。','The answer could not be verified in the document. Please ask the school.','No se pudo verificar la respuesta en el documento. Consulta con la escuela.'],
+  ['翻訳を表示できなかったため、資料の原文を表示しています。','The translation was unavailable, so the original text is shown.','Se muestra el texto original porque la traducción no está disponible.'],
   ['翻訳しています…','Translating…','Traduciendo…'],
   ['資料全体を確認しています…','Checking the whole document…','Revisando todo el documento…'],
   ['資料から質問に関係する箇所を探しています…','Searching for relevant passages…','Buscando pasajes relevantes…'],
@@ -168,7 +173,7 @@ export function createDocumentUiLocale(root,loadLanguage) {
   }
   function visit(node) {
     if(node.nodeType===Node.TEXT_NODE){
-      if(!node.parentElement?.closest('[data-document-ui]') && node.parentElement?.closest('blockquote,#pdf-translation,.pdf-inline-translation,#read-translation-text,.answer-text,.answer-english,.bubble.user,#doc-title,#ask-heading,#pdf-heading,.library-card a,#cards'))return;
+      if(!node.parentElement?.closest('[data-document-ui]') && node.parentElement?.closest('blockquote,#pdf-translation,.pdf-inline-translation,#read-translation-text,.answer-text,.answer-label,.answer-english,.bubble.user,#doc-title,#ask-heading,#pdf-heading,.library-card a,#cards'))return;
       translateValue(node,'text',node.data,value=>{node.data=value;});
       return;
     }
