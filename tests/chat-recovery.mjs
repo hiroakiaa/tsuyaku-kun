@@ -12,7 +12,7 @@ let saved=0;const remember=app.split('\n').find(line=>line.startsWith('function 
 console.log('Chat recovery: replayed display receipts, stale revision protection and blocked invitation resume passed');
 
 const offlineScope={
-  current:()=>true,intentionalClose:false,authTimer:null,clearTimeout(){},
+  lessonBoard:null,current:()=>true,intentionalClose:false,authTimer:null,clearTimeout(){},
   navigator:{onLine:false},recognition:null,connectedAt:1000,recoveryStartedAt:null,lessonCaptionRecoveryAt:500,
   Date:{now:()=>2000},stopRecognition(){},status(){},ws:{}
 };

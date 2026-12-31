@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>黒板撮影と要約の模擬授業</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#151919;color:#f0f5f2}body{max-width:52rem;margin:auto;padding:1.25rem}h1{font-size:1.65rem}button,select{font:inherit;padding:.55rem;margin:.25rem;border-radius:.5rem;border:1px solid #697b73;background:#263b33;color:#fff}canvas,video,img{max-width:100%;height:auto;border-radius:.5rem}canvas{display:block;width:100%;margin:.75rem 0}.lesson-board-tools video{width:12rem}.caption{border-top:1px solid #546459;padding:.75rem 0;cursor:pointer}dialog{width:min(90vw,35rem);border:1px solid #68917d;border-radius:1rem}dialog::backdrop{background:#000a}[hidden]{display:none!important}p{white-space:pre-wrap}
+</style>
+<h1>黒板撮影と要約の模擬授業</h1>
+<p>合成した板書と模擬発話を使います。順番に黒板を変え、発言から区間を開けます。</p>
+<label><input id="enabled" type="checkbox"> 黒板撮影and要約</label>
+<div id="camera"></div>
+<canvas width="960" height="540" aria-label="模擬カメラの板書"></canvas>
+<div id="controls">
+  <button id="first">式を立てる</button>
+  <button id="second">両辺から3を引く</button>
+  <button id="third">両辺を2で割る</button>
+  <button id="disturb">人の通過を模擬</button>
+  <button id="end">模擬授業を終了</button>
+</div>
+<label>要約の表示言語 <select id="language"><option value="ja">日本語</option><option value="en">English</option><option value="es">Español</option></select></label>
+<p id="count" role="status">撮影 0 枚</p>
+<main id="captions"></main>
+<dialog><h2></h2><form method="dialog"><button>閉じる</button></form><div></div></dialog>
+<script type="module">
+import {createLessonBoard} from '../../web/lesson-board.js';
+import {boardMotion} from '../../web/lesson-board-motion.js';
+const $=selector=>document.querySelector(selector);
+const canvas=$('canvas'),drawing=canvas.getContext('2d');
+const scenes=[
+  {equations:['2x + 3 = 11'],voice:'方程式を立てます。青いチョークの式を見てください。',
+    en:['Equation: 2x + 3 = 11','The teacher sets up the equation.'],
+    es:['Ecuación: 2x + 3 = 11','El docente plantea la ecuación.']},
+  {equations:['2x + 3 = 11','2x = 8'],voice:'両辺から3を引くと、2xは8になります。',
+    en:['Subtract 3: 2x = 8','The teacher subtracts 3 from both sides.'],
+    es:['Resta 3: 2x = 8','El docente resta 3 en ambos lados.']},
+  {equations:['2x + 3 = 11','2x = 8','x = 4'],voice:'両辺を2で割ると、xは4です。',
+    en:['Divide by 2: x = 4','The teacher divides both sides by 2.'],
+    es:['Divide entre 2: x = 4','El docente divide ambos lados entre 2.']},
+];
+let position=0, ended=false, cameraCalls=0, track, count=0, obscured=false;
+const frames=[],records=new Map(),elements=new Map();
+function draw(person=false) {
+  const gradient=drawing.createLinearGradient(0,0,960,540);
+  gradient.addColorStop(0,'#263f37'); gradient.addColorStop(1,'#122b23');
+  drawing.fillStyle=gradient; drawing.fillRect(0,0,960,540);
+  drawing.strokeStyle='#b89b72'; drawing.lineWidth=18; drawing.strokeRect(12,12,936,516);
+  drawing.font='bold 45px sans-serif'; drawing.fillStyle='#f6ead2'; drawing.fillText('一次方程式',100,110);
+  drawing.font='68px monospace';
+  scenes[position].equations.forEach((line,index)=>{
+    drawing.fillStyle=['#b5e8ff','#ecf3e6','#fde8a7'][index];
+    drawing.fillText(line,100,235+110*index);
+  });
+  if(person){drawing.fillStyle='#805b60';drawing.fillRect(180,0,370,540);}
+}
+Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:async()=>{
+  cameraCalls++;
+  const stream=canvas.captureStream(15);
+  track=stream.getVideoTracks()[0];
+  const feed=track;
+  const framesTimer=setInterval(()=>{if(feed.readyState!=='live')clearInterval(framesTimer);else draw(obscured);},60);
+  return stream;
+}});
+const client=createLessonBoard({
+  context:()=>({teacher:true,ended}),records,elements,tools:()=>$('#camera'),
+  motion:()=>boardMotion({settleMs:700,minIntervalMs:950}),sampleInterval:130,
+  modal:(title,panel)=>{const dialog=$('dialog');dialog.querySelector('h2').textContent=title;dialog.querySelector('div').replaceChildren(panel);if(!dialog.open)dialog.showModal();},
+  send(data) {
+    if(data.type==='board_capture'){
+      if(frames.length)frames.at(-1).end=Date.now();
+      frames.push({at:Date.now(),image:data.image,scene:position});
+      $('#count').textContent='撮影 '+ ++count +' 枚';
+      client.receive({type:'board_update'});
+      return true;
+    }
+    if(data.type==='board_view'){
+      const caption=records.get(data.id);
+      const frame=frames.findLast(row=>row.at<=caption.at);
+      const reply={type:'board_detail',captionId:data.id,requestId:data.requestId};
+      if(!frame) client.receive({...reply,status:'before'});
+      else {
+        const scene=scenes[frame.scene];
+        const [board,summary]=scene[$('#language').value]||[scene.equations.join('\n'),scene.voice];
+        client.receive({...reply,...frame,ocr:'ready',status:'ready',board,summary:frame.end?summary:''});
+      }
+      return true;
+    }
+    return false;
+  },
+});
+function caption(text) {
+  const id='teacher_'+records.size,record={id,text,at:Date.now(),final:true};
+  const article=document.createElement('article'),meta=document.createElement('div'),body=document.createElement('p');
+  article.className='caption'; meta.className='caption-meta'; meta.textContent='先生'; body.textContent=text;
+  article.append(meta,body); $('#captions').append(article);
+  records.set(id,record); elements.set(id,article); client.caption(article,record);
+}
+function showScene(index) {
+  position=index;
+  draw();
+  const at=Date.now();
+  const wait=setInterval(()=>{
+    if(frames.at(-1)?.scene===index || Date.now()-at>3000){
+      clearInterval(wait); caption(scenes[index].voice);
+    }
+  },50);
+}
+draw();
+$('#enabled').onchange=event=>{
+  client.setPreference(event.target.checked);
+  client.receive({type:'board_state',enabled:event.target.checked,teacher:'teacher'});
+};
+$('#first').onclick=()=>showScene(0);
+$('#second').onclick=()=>showScene(1);
+$('#third').onclick=()=>showScene(2);
+$('#disturb').onclick=()=>{obscured=true;setTimeout(()=>{obscured=false;},250);};
+$('#language').onchange=()=>client.languageChanged();
+$('#end').onclick=()=>{ended=true;if(frames.length)frames.at(-1).end=Date.now()+1;client.ended();client.receive({type:'board_update'});};
+caption('この発言は黒板撮影の前です。');
+window.boardDemo=()=>({cameraCalls,track:track?.readyState,frames:frames.map(({image,...rest})=>({...rest,length:image.length}))});
+</script>

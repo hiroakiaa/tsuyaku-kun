@@ -975,3 +975,11 @@ dialog [tabindex="-1"][autofocus]:focus {
   outline-offset: 0 !important;
   box-shadow: none !important;
 }
+
+.lesson-board-tools{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.lesson-board-tools p{font-size:.85rem;margin:0}
+.lesson-board-tools video{width:min(14rem,100%);max-height:9rem;object-fit:contain;border-radius:.5rem}
+.lesson-board-tools video[hidden]{display:none}
+.lesson-board-open{font-size:.85rem;min-height:2.75rem}
+.lesson-board-detail img{display:block;width:100%;max-height:50vh;object-fit:contain}
+.lesson-board-detail p{white-space:pre-wrap;overflow-wrap:anywhere}
