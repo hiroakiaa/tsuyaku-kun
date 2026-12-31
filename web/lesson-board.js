@@ -39,6 +39,7 @@ export function createLessonBoard({send,context,modal,records,elements,tools,mot
     const button=make('button','黒板と区間要約');
     button.type='button';
     button.className='secondary lesson-board-open';
+    button.setAttribute('data-ui-ignore','');
     const open=()=>{
       const panel=make('section');
       panel.className='lesson-board-detail';
@@ -53,7 +54,7 @@ export function createLessonBoard({send,context,modal,records,elements,tools,mot
       if (state?.enabled && article.contains(button) && !event.target.closest('button,a,input,select,textarea,summary') &&
           !String(window.getSelection())) open();
     },{signal:installCaptionSignal(article)});
-    article.querySelector('.caption-meta')?.append(button);
+    article.append(button);
   }
   const captionEvents=new WeakMap();
   function installCaptionSignal(article) {
@@ -68,7 +69,7 @@ export function createLessonBoard({send,context,modal,records,elements,tools,mot
     const epoch=++captureEpoch;
     cameraButton.disabled=true;
     try {
-      const camera=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720}},audio:false});
+      const camera=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
       if (epoch!==captureEpoch || !context().teacher || !state?.enabled || state.ended) {
         camera.getTracks().forEach(track=>track.stop());
         return;
@@ -134,6 +135,7 @@ export function createLessonBoard({send,context,modal,records,elements,tools,mot
       cameraButton=make('button','黒板カメラを開始');
       cameraButton.type='button';
       cameraButton.className='secondary';
+      cameraButton.setAttribute('data-ui-ignore','');
       cameraButton.onclick=()=>void start();
       preview=make('video');
       preview.muted=true;

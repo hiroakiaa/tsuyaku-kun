@@ -976,10 +976,14 @@ dialog [tabindex="-1"][autofocus]:focus {
   box-shadow: none !important;
 }
 
-.lesson-board-tools{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+body.phone-home #lesson-toolbar:has(.lesson-board-tools):not([hidden]){display:grid;grid-template-columns:minmax(5.5rem,.8fr) minmax(0,1.2fr);align-items:stretch}
+.lesson-board-tools{display:flex;flex-direction:column;align-items:flex-start;gap:.45rem;grid-column:1/-1;min-width:0}
+.lesson-board-tools button{width:max-content;max-width:100%;min-height:44px;text-align:start;white-space:normal}
+.lesson-board-tools p:empty{display:none}
+
 .lesson-board-tools p{font-size:.85rem;margin:0}
 .lesson-board-tools video{width:min(14rem,100%);max-height:9rem;object-fit:contain;border-radius:.5rem}
 .lesson-board-tools video[hidden]{display:none}
-.lesson-board-open{font-size:.85rem;min-height:2.75rem}
+body.phone-home .caption .lesson-board-open{display:inline-flex;align-items:center;width:auto;max-width:100%;min-height:44px;margin-top:8px;padding:8px 12px!important;font-size:.85rem;line-height:1.4;white-space:normal}
 .lesson-board-detail img{display:block;width:100%;max-height:50vh;object-fit:contain}
 .lesson-board-detail p{white-space:pre-wrap;overflow-wrap:anywhere}
