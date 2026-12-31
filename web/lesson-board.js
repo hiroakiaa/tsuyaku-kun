@@ -1,3 +1,4 @@
+import {createBoardImageViewer} from './lesson-board-image-viewer.js';
 import {boardMotion} from './lesson-board-motion.js';
 
 const preference='tsuyaku-lesson-board-v1';
@@ -25,13 +26,14 @@ export function createLessonBoard({send,context,modal,records,elements,tools,mot
   const closeView=()=>{
     clearTimeout(refresh);
     if (viewing?.panel.isConnected && viewing.panel.closest('dialog')?.open) viewing.panel.closest('dialog').close();
+    viewing?.viewer?.destroy();
     viewing=null;
   };
   const request=()=>{
     if (!viewing?.panel.isConnected || !viewing.panel.closest('dialog')?.open) return;
-    const {id,panel}=viewing;
+    const {id,body}=viewing;
     viewing.requestId=crypto.randomUUID();
-    if (!send({type:'board_view',id,requestId:viewing.requestId})) panel.replaceChildren(make('p','黒板情報に接続できません。'));
+    if (!send({type:'board_view',id,requestId:viewing.requestId})) body.replaceChildren(make('p','黒板情報に接続できません。'));
   };
   function caption(article,record) {
     if (!state?.enabled || !record?.final || !record.id.startsWith(state.teacher+'_')) return;
@@ -43,9 +45,18 @@ export function createLessonBoard({send,context,modal,records,elements,tools,mot
     const open=()=>{
       const panel=make('section');
       panel.className='lesson-board-detail';
-      panel.append(make('p','黒板情報を読み込んでいます…'));
-      viewing={id:record.id,panel};
+      viewing?.viewer?.destroy();
+      const body=make('div');
+      body.className='lesson-board-text';
+      body.append(make('p','黒板情報を読み込んでいます…'));
+      panel.append(body);
+      const current={id:record.id,panel,body};
+      viewing=current;
       modal('黒板と区間要約',panel);
+      panel.closest('dialog')?.addEventListener('close',()=>{
+        current.viewer?.destroy();
+        if(viewing===current){clearTimeout(refresh);viewing=null;}
+      },{once:true});
       request();
     };
     button.onclick=open;
@@ -115,7 +126,7 @@ export function createLessonBoard({send,context,modal,records,elements,tools,mot
     state=next?.enabled ? next : null;
     if (!state || state.ended) {
       stop();
-      cameraButton?.parentElement?.remove();
+      cameraButton?.closest('.lesson-board-tools')?.remove();
       cameraButton=null;
     }
     if (!state) {
@@ -143,7 +154,10 @@ export function createLessonBoard({send,context,modal,records,elements,tools,mot
       preview.hidden=true;
       notice=make('p');
       notice.setAttribute('role','status');
-      controls.append(cameraButton,notice,preview);
+      const cameraActions=make('div');
+      cameraActions.className='lesson-board-camera-actions';
+      cameraActions.append(cameraButton,notice);
+      controls.append(cameraActions,preview);
       tools().append(controls);
     }
     for (const [id,article] of elements) caption(article,records.get(id));
@@ -166,20 +180,30 @@ export function createLessonBoard({send,context,modal,records,elements,tools,mot
         refresh=setTimeout(request,350);
       }
       if (data.type!=='board_detail' || !state?.enabled || data.captionId!==viewing?.id || data.requestId!==viewing?.requestId || !viewing.panel.isConnected) return;
-      const panel=viewing.panel;
-      if (data.status==='caption-pending') { panel.replaceChildren(make('p','発言の受信を待っています。')); return; }
-      if (data.status==='before') { panel.replaceChildren(make('p','この発言は最初の黒板撮影より前です。')); return; }
+      const {panel,body}=viewing;
+      if (data.status==='caption-pending') { body.replaceChildren(make('p','発言の受信を待っています。')); return; }
+      if (data.status==='before') { body.replaceChildren(make('p','この発言は最初の黒板撮影より前です。')); return; }
       const date=at=>new Date(at).toLocaleTimeString();
-      const image=make('img');
-      image.alt='発言時点の黒板';
-      if (data.image) image.src='data:image/jpeg;base64,'+data.image;
-      panel.replaceChildren(make('p',date(data.at)+(data.end?' ～ '+date(data.end):' ～ 最新の区間')),image,
+      if (!viewing.period) {
+        viewing.period=make('p');
+        viewing.period.className='lesson-board-period';
+        panel.prepend(viewing.period);
+      }
+      viewing.period.textContent=date(data.at)+(data.end?' ～ '+date(data.end):' ～ 最新の区間');
+      if(data.image) {
+        if(!viewing.viewer) {
+          viewing.viewer=createBoardImageViewer();
+          body.before(viewing.viewer.element);
+        }
+        viewing.viewer.show(data.image);
+      }
+      body.replaceChildren(
         make('h3','板書の訳'),make('p',data.board||({failed:'板書を読み取れませんでした。',blank:'板書の文字が見つかりませんでした。'}[data.ocr]||
           (data.status==='failed'?'板書を翻訳できませんでした。':'黒板を処理しています…'))),
         make('h3','区間の要約'),make('p',data.summary||
           (data.status==='paused'?'撮影が停止された区間です。':!data.end?'次の撮影または授業終了時に要約します。':
             data.status==='failed'?'要約を作成できませんでした。':['empty','ready'].includes(data.status)?'区間に要約できる内容がありません。':'要約を準備しています…')));
-      if (data.speechTruncated) panel.append(make('p','長い区間のため、要約には発言の先頭部分を使用しました。'));
+      if (data.speechTruncated) body.append(make('p','長い区間のため、要約には発言の先頭部分を使用しました。'));
     },
     caption,
     languageChanged(){ if (viewing) request(); },

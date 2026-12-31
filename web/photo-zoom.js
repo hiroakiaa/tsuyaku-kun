@@ -3,9 +3,9 @@ import {previewFitScale} from './preview-fit.js?v=20261119-fit-1';
 export function photoZoomAnchor(scroll,from,to,previous,next){
  return {left:Math.max(0,(scroll.left+from.x)*next/previous-to.x),top:Math.max(0,(scroll.top+from.y)*next/previous-to.y)};
 }
-export function installPhotoZoom(viewport,canvas,{onChange=()=>{},fitHeight=false,fitWithinMaxHeight=false}={}){
+export function installPhotoZoom(viewport,canvas,{onChange=()=>{},fitHeight=false,fitWithinMaxHeight=false,mouseDrag=false}={}){
  const surface=document.createElement('div');surface.className='photo-zoom-surface';canvas.replaceWith(surface);surface.append(canvas);if(fitHeight){surface.style.minWidth='0';surface.style.marginInline='auto';}
- let scale=1,baseWidth=0,baseHeight=0,pinch=null,frame=0,pending=null,destroyed=false;
+ let scale=1,baseWidth=0,baseHeight=0,pinch=null,drag=null,frame=0,pending=null,destroyed=false;
  const controller=new AbortController(),options={signal:controller.signal};
  function local(touches){
   const [a,b]=touches,r=viewport.getBoundingClientRect();
@@ -16,7 +16,8 @@ export function installPhotoZoom(viewport,canvas,{onChange=()=>{},fitHeight=fals
   canvas.style.width=baseWidth+'px';canvas.style.height=baseHeight+'px';canvas.style.transform='scale('+scale+')';
  }
  function refresh(){
-  if(destroyed||!viewport.clientWidth||!canvas.width||!canvas.height)return;
+  const sourceWidth=canvas.naturalWidth ?? canvas.width,sourceHeight=canvas.naturalHeight ?? canvas.height;
+  if(destroyed||!viewport.clientWidth||!sourceWidth||!sourceHeight)return;
   const width=viewport.clientWidth,oldWidth=baseWidth,oldHeight=baseHeight;
   const center={x:viewport.clientWidth/2,y:viewport.clientHeight/2};
   const point={x:oldWidth?(viewport.scrollLeft+center.x)/(oldWidth*scale):0,y:oldHeight?(viewport.scrollTop+center.y)/(oldHeight*scale):0};
@@ -25,7 +26,7 @@ export function installPhotoZoom(viewport,canvas,{onChange=()=>{},fitHeight=fals
   const limit=parseFloat(styles.maxHeight);
   const max=Number.isFinite(limit)?limit:Infinity;
   const height=fitWithinMaxHeight&&Number.isFinite(max)?max-border:viewport.clientHeight || (Number.isFinite(max)?max-border:window.innerHeight);
-  baseWidth=fitHeight?canvas.width*previewFitScale(canvas.width,canvas.height,width,height):width;baseHeight=baseWidth*canvas.height/canvas.width;
+  baseWidth=fitHeight?sourceWidth*previewFitScale(sourceWidth,sourceHeight,width,height):width;baseHeight=baseWidth*sourceHeight/sourceWidth;
   viewport.style.height=Math.min(baseHeight+border,max)+'px';
   draw();
   if(oldWidth){viewport.scrollLeft=point.x*baseWidth*scale-center.x;viewport.scrollTop=point.y*baseHeight*scale-center.y;}
@@ -60,6 +61,20 @@ export function installPhotoZoom(viewport,canvas,{onChange=()=>{},fitHeight=fals
   if(!event.ctrlKey)return;event.preventDefault();const r=viewport.getBoundingClientRect();
   setScale(scale*Math.exp(-event.deltaY*.01),{x:event.clientX-r.left-viewport.clientLeft,y:event.clientY-r.top-viewport.clientTop});
  },{...options,passive:false});
+ if(mouseDrag){
+  viewport.addEventListener('pointerdown',event=>{
+   if(event.pointerType!=='mouse'||event.button!==0||scale<=1)return;
+   event.preventDefault();
+   drag={id:event.pointerId,x:event.clientX,y:event.clientY,left:viewport.scrollLeft,top:viewport.scrollTop};
+   viewport.setPointerCapture(event.pointerId);
+  },options);
+  viewport.addEventListener('pointermove',event=>{
+   if(event.pointerId!==drag?.id)return;
+   viewport.scrollLeft=drag.left+drag.x-event.clientX;
+   viewport.scrollTop=drag.top+drag.y-event.clientY;
+  },options);
+  for(const type of ['lostpointercapture','pointerup','pointercancel'])viewport.addEventListener(type,()=>{drag=null;},options);
+ }
  const observer=new ResizeObserver(()=>refresh());observer.observe(viewport);
  return {refresh,setScale,get scale(){return scale;},reset(){flush();pinch=null;scale=1;baseWidth=baseHeight=0;viewport.scrollLeft=viewport.scrollTop=0;refresh();viewport.scrollLeft=viewport.scrollTop=0;onChange(scale);},destroy(){destroyed=true;controller.abort();observer.disconnect();if(frame)cancelAnimationFrame(frame);}};
 }
