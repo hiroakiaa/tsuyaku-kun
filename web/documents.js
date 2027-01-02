@@ -5,7 +5,7 @@ import {processDocumentFiles,processDocumentChat} from './document-file-batch.js
 import {documentFileOrder} from './document-file-order.js';
 import {nextDocumentTranslation} from './document-translation-queue.js';
 import {preventCompositionSubmit,documentFilename} from './document-interaction.js';
-const DOCUMENT_RELEASE='324';
+const DOCUMENT_RELEASE='325';
 import {numericText} from './document-values.js?v=1';
 import {unreadablePages} from './document-reading-quality.js?v=2';
 import {installDocumentFirstHelp} from './document-first-help.js?v=1';
@@ -17,6 +17,7 @@ import {installPreviewOnlyGestures} from './preview-only-gestures.js?v=20261119-
 installPreviewOnlyGestures();
 import {alignPdfTranslation,pdfComparableText} from './pdf-translation-alignment.js?v=20261120-layout-3';
 import {resumeTranslation,transientTranslationError,translationAccessFailure} from './translation-resume.js?v=20261119-resume-1';
+import {isRuledTableQuestion,lookupRuledTableCell} from './document-ruled-table.js';
 import {readPdfPageText,lookupTableCell,lookupAlignedTableCell,tableOverviewEntity} from './document-table-lookup.js?v=89';
 import {recordDocumentQaMetric} from './document-qa-metrics.js?v=3';
 import {layoutPdfText} from './document-table.js?v=95';
@@ -2330,11 +2331,15 @@ async function reader() {
       const namedPrice=/^[\p{L}\p{N}]{2,24}は(?:何円|いくら)(?:ですか)?[?？。]?$/u;
       const priceQuestion=value=>barePrice.test(value?.trim()??'') || namedPrice.test(value?.trim()??'');
       const priceContext=priceQuestion(question) || priceQuestion(previousQuestion);
-      if (sourceType==='pdf' && (!doc.convertedWorksheet || materials.length) && (priceContext || /の/.test(question) || tableOverviewEntity(question) || /^what is the .+ (?:for|of) /i.test(question))) {
+      const ruledQuestion=isRuledTableQuestion(question);
+      if (sourceType==='pdf' && (ruledQuestion || !doc.convertedWorksheet || materials.length) && (ruledQuestion || priceContext || /の/.test(question) || tableOverviewEntity(question) || /^what is the .+ (?:for|of) /i.test(question))) {
         let item;
         try {
           const pdf=await getOriginalPdf();
-          if (!materials.length) {
+          if (ruledQuestion) item=await lookupRuledTableCell(pdf,question,{
+            signal:controller.signal,loadOcr:async page=>(await getVisionTranslation()).recognize(page),
+          }).catch(()=>null);
+          if (!item && !materials.length) {
             const {readTaggedTables,findTaggedTableCell}=await import('./document-tagged-table.js?v=2');
             taggedTables ??= readTaggedTables(pdf).catch(()=>[]);
             item=findTaggedTableCell(await taggedTables,question);
@@ -2344,9 +2349,11 @@ async function reader() {
             const pages=await request(api+'/text');
             item=lookupPdfTableValue(pages,question,previousQuestion);
           }
-          item ??= await lookupTableCell(pdf,question);
-          item ??= await lookupAlignedTableCell(pdf,question);
-          if(!item&&tableOverviewEntity(question))item=await lookupTableCell(pdf,question,{overview:true});
+          if (!doc.convertedWorksheet || materials.length) {
+            item ??= await lookupTableCell(pdf,question);
+            item ??= await lookupAlignedTableCell(pdf,question);
+            if(!item&&tableOverviewEntity(question))item=await lookupTableCell(pdf,question,{overview:true});
+          }
         } catch {}
         const foreignCell = item?.answer && /\p{L}{2}/u.test(item.answer) &&
           !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(item.answer);

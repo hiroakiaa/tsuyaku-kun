@@ -210,3 +210,22 @@ console.log('PASS table quotation preserves rows and prose joins wrapped lines')
   ].flatMap((row,index)=>row.flatMap((str,column)=>str?[cell(str,10+column*100,100-index*15)]:[]));
   assert.equal(layoutPdfText(items).split('\n')[0],'施設 | 平日 |  | 休日 | ');
 }
+
+
+{
+  const {readRuledGrids,isRuledTableQuestion}=await import('../web/document-ruled-table.js');
+  const horizontal=[[20,20,230],[50,20,230],[80,90,230],[110,20,230]];
+  const vertical=[[20,20,110],[90,20,110],[150,20,80],[230,20,110]];
+  const [grid]=readRuledGrids(250,130,(x,y)=>
+    horizontal.some(([row,left,right])=>row===y&&left<=x&&x<=right)||
+    vertical.some(([col,top,bottom])=>col===x&&top<=y&&y<=bottom));
+  assert.deepEqual(grid.xs,[20,90,150,230]);
+  assert.equal(grid.ys.length,4);
+  assert.ok(grid.ys.every((y,index)=>Math.abs(y-[20,50,80,110][index])<=1));
+  assert.ok(grid.cells.some(cell=>cell.row===1&&cell.rowEnd===3&&cell.col===0&&cell.colEnd===1));
+  assert.ok(grid.cells.some(cell=>cell.row===2&&cell.rowEnd===3&&cell.col===1&&cell.colEnd===3));
+  assert.ok(isRuledTableQuestion('北館の費用欄は？'));
+  assert.ok(!isRuledTableQuestion('数学の重点目標として適切な例を考えてください'));
+  assert.ok(!isRuledTableQuestion('AタイムとBタイムの1時限は何時ですか'));
+}
+console.log('PASS horizontally and vertically merged cells follow partial rules');
